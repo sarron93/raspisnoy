@@ -2,6 +2,10 @@ const SUITS = ['♠', '♥', '♦', '♣'];
 
 const SUIT_NAMES = { '♠': 'Пики', '♥': 'Червы', '♦': 'Бубны', '♣': 'Трефы' };
 
+function shuffleLabel(mode) {
+    return mode === 'home' ? 'Домашняя тасовка' : 'Равномерная тасовка';
+}
+
 function countLabel(count, one, few, many) {
     const units = count % 10;
     const teens = count % 100 >= 11 && count % 100 <= 14;
@@ -42,6 +46,15 @@ class OnlinePokerGame {
         this.selectedPokerCardId = null;
 
         this.availableRooms = [];
+        const shuffle = document.getElementById('shuffleMode');
+        if (shuffle) {
+            shuffle.onchange = () => {
+                document.getElementById('shuffleHelp').textContent = shuffle.value === 'home'
+                    ? 'Мешаем пачками, переплетаем и снимаем колоду. Первую карту получает игрок после сдающего.'
+                    : 'Перед каждой раздачей заново перемешиваем все 36 карт.';
+            };
+            shuffle.onchange();
+        }
         const gameSelect = document.getElementById('gameTypeSelect');
         if (gameSelect) gameSelect.onchange = () => this.updateRoomsList(this.availableRooms);
 
@@ -233,6 +246,7 @@ class OnlinePokerGame {
         this.clearRoundNotification();
 
         if (state.gameState === 'waiting') {
+            document.getElementById('roomShuffle').textContent = shuffleLabel(state.shuffleMode);
             this.showScreen('waitingScreen');
             this.updatePlayersList();
         } else if (state.gameState === 'finished') {
@@ -279,7 +293,8 @@ class OnlinePokerGame {
         const playerName = document.getElementById('playerName').value.trim();
         if (!playerName) { alert('Введите ваше имя!'); return; }
         const gameType = this.getSelectedGameType();
-        this.transport.enter(null, { playerName, maxPlayers: gameType === 'kozel' ? 2 : 4, testMode, gameType });
+        const shuffleMode = document.getElementById('shuffleMode').value || 'uniform';
+        this.transport.enter(null, { playerName, maxPlayers: gameType === 'kozel' ? 2 : 4, testMode, gameType, shuffleMode });
     }
 
     joinRoom(roomId = document.getElementById('roomIdInput').value.trim().toUpperCase()) {
@@ -1231,6 +1246,7 @@ class OnlinePokerGame {
             const details = this.textElement('div', type === 'kozel' ? 'Козёл' : 'Покер', 'room-details');
             details.appendChild(this.textElement('span', room.playerCount + '/' + room.maxPlayers, 'room-players'));
             if (room.testMode) details.appendChild(this.textElement('span', 'Тест', 'room-test-badge'));
+            details.appendChild(this.textElement('span', shuffleLabel(room.shuffleMode), 'room-shuffle'));
             const info = document.createElement('div');
             info.className = 'room-info';
             info.append(this.textElement('div', room.roomId, 'room-id'), details);

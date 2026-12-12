@@ -38,6 +38,33 @@ async function environment(t) {
     return { db, request, listen, jump(ms) { now += ms; } };
 }
 
+test('only the creator selects a shuffle and it survives joins, retries and different API instances', async t => {
+    const { request, listen } = await environment(t);
+    const second = await listen();
+    const body = { playerName: 'Саша' };
+    const invalid = await request(token(), '', { ...body, shuffleMode: 'other' });
+    assert.equal(invalid.status, 400);
+    const classic = await request(token(), '', body);
+    assert.equal(classic.data.state.shuffleMode, 'uniform');
+    for (const gameType of ['poker', 'kozel']) {
+        const key = token();
+        const room = await request(key, '', { ...body, gameType, shuffleMode: 'home' });
+        const id = room.data.roomId;
+        const list = await request(key, '', undefined, second);
+        assert.equal(list.data.rooms.find(item => item.roomId === id).shuffleMode, 'home');
+        const retry = await request(key, '', { ...body, gameType, shuffleMode: 'uniform' }, second);
+        assert.equal(retry.data.state.shuffleMode, 'home');
+        const guest = token();
+        const join = await request(guest, '/' + id + '/join', { gameType, playerName: 'Юля', shuffleMode: 'uniform' });
+        assert.equal(join.data.state.shuffleMode, 'home');
+        const start = await request(key, '/' + id + '/start', { actionId: randomUUID(), version: join.data.state.version });
+        assert.equal(start.status, 200);
+        const restored = await request(guest, '/' + id + '/state', undefined, second);
+        assert.equal(restored.data.shuffleMode, 'home');
+        assert.ok(!('deck' in restored.data));
+    }
+});
+
 test('two instances share private state, enforce versions and deduplicate concurrent commands', async t => {
     const { request, listen, db } = await environment(t);
     const second = await listen();

@@ -20,6 +20,7 @@
 }
 .lobby-panel h2, .lobby-panel h3 { margin: 0 0 20px; font: 400 26px/1.1 var(--serif); letter-spacing: -.5px; }
 .input-group { display: grid; gap: 7px; margin-bottom: 15px; }
+.shuffle-help { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.4; }
 .input-group label, .join-room label { color: #d2d7c8; font-size: 13px; }
 .input-group :is(input, select), .join-room input {
     min-width: 0;
@@ -71,7 +72,8 @@ input[type=checkbox] { accent-color: var(--gold); }
 .room-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 0; border-top: 1px solid var(--line); }
 .room-info { min-width: 0; }
 .room-id { color: var(--cream); font-weight: 600; letter-spacing: 1px; }
-.room-details { display: flex; gap: 9px; margin-top: 4px; font-size: 12px; }
+.room-details { display: flex; flex-wrap: wrap; gap: 3px 9px; margin-top: 4px; font-size: 12px; }
+.room-shuffle { flex-basis: 100%; }
 .room-join-btn { min-height: 36px; padding: 6px 12px; font-size: 13px; }
 #displayRoomId { color: var(--gold); overflow-wrap: anywhere; }
 .mode-list { display: grid; gap: 6px; }

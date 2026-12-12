@@ -40,6 +40,14 @@
                   <option value="kozel">Козёл 1×1</option>
                 </select>
               </div>
+              <div class="input-group">
+                <label for="shuffleMode">Тасовка в новой комнате</label>
+                <select id="shuffleMode" aria-describedby="shuffleHelp">
+                  <option value="uniform">Равномерная</option>
+                  <option value="home">Домашняя</option>
+                </select>
+                <p id="shuffleHelp" class="shuffle-help"></p>
+              </div>
               <button type="button" class="btn btn-primary" onclick="game.createRoom()">Создать комнату</button>
               <div class="join-room">
                 <label for="roomIdInput">Войти по коду</label>
@@ -61,6 +69,7 @@
           <div class="foyer-head">
             <span class="brand-mark" aria-hidden="true">♠</span>
             <h1>Комната <span id="displayRoomId"></span></h1>
+            <p id="roomShuffle" class="subtitle"></p>
           </div>
           <div class="lobby-grid">
             <section class="lobby-panel" id="roomSettings" aria-labelledby="settingsTitle">

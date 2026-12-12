@@ -7,7 +7,13 @@ import { restoreGame, serializeGame } from '../games/shared/gameSnapshot';
 import { checkResult, invalidSession, Match, RequestError } from './match';
 
 type Tx = Prisma.TransactionClient;
-type Entry = { playerName: string; gameType: 'poker' | 'kozel'; maxPlayers: number; testMode: boolean };
+type Entry = {
+    playerName: string;
+    gameType: 'poker' | 'kozel';
+    maxPlayers: number;
+    testMode: boolean;
+    shuffleMode: 'uniform' | 'home';
+};
 export type Command = { kind: string; version: number; actionId: string; data: Prisma.InputJsonObject };
 
 const ROOM_TTL = 24 * 60 * 60 * 1000;
@@ -27,7 +33,11 @@ function entry(data: Record<string, unknown>): Entry {
     if (typeof maxPlayers !== 'number' || !Number.isInteger(maxPlayers) || maxPlayers < 2 || maxPlayers > 4) {
         throw new RequestError(400, 'invalid_limit', 'В покере от 2 до 4 игроков');
     }
-    return { playerName, gameType, maxPlayers, testMode: gameType === 'poker' && data.testMode === true };
+    const { shuffleMode = 'uniform' } = data;
+    if (shuffleMode !== 'uniform' && shuffleMode !== 'home') {
+        throw new RequestError(400, 'invalid_shuffle', 'Неизвестный способ тасовки');
+    }
+    return { playerName, gameType, maxPlayers, shuffleMode, testMode: gameType === 'poker' && data.testMode === true };
 }
 
 async function lockRoom(tx: Tx, roomId: string, now: number) {
@@ -112,15 +122,16 @@ export class Rooms {
                 where: { ...active, phase: 'waiting', players: { some: online } },
                 orderBy: { createdAt: 'asc' },
                 select: {
-                    id: true, gameType: true, maxPlayers: true, testMode: true,
+                    id: true, gameType: true, maxPlayers: true, testMode: true, shuffleMode: true,
                     _count: { select: { players: { where: online } } },
                 },
             }),
             this.db.room.count({ where: { ...active, OR: [{ phase: { not: 'waiting' } }, { players: { some: online } }] } }),
             this.db.roomPlayer.count({ where: { ...online, room: active } }),
         ]);
-        const rooms = waiting.map(({ id, gameType, maxPlayers, testMode, _count }) => ({
-            roomId: id, gameType, maxPlayers, testMode, playerCount: _count.players, hasSpace: _count.players < maxPlayers,
+        const rooms = waiting.map(({ id, gameType, maxPlayers, testMode, shuffleMode, _count }) => ({
+            roomId: id, gameType, maxPlayers, testMode, shuffleMode,
+            playerCount: _count.players, hasSpace: _count.players < maxPlayers,
         })).sort((a, b) => b.playerCount - a.playerCount);
         return { rooms, stats: { activeRooms, totalPlayersConnected } };
     }
@@ -138,13 +149,15 @@ export class Rooms {
             let match: Match;
             let expiresAt = now + ROOM_TTL;
             if (!existing && !id) {
-                const game = options.gameType === 'kozel' ? new KozelGame(roomId) : new PokerGame(roomId, options.maxPlayers);
+                const game = options.gameType === 'kozel'
+                    ? new KozelGame(roomId, options.shuffleMode)
+                    : new PokerGame(roomId, options.maxPlayers, options.shuffleMode);
                 if (game instanceof PokerGame) game.testMode = options.testMode;
                 checkResult(game.addPlayer(playerId, options.playerName));
                 match = new Match(game, 1, null);
                 await tx.room.create({ data: {
                     id: roomId, gameType: options.gameType, maxPlayers: options.maxPlayers,
-                    testMode: options.testMode, expiresAt: new Date(expiresAt),
+                    testMode: options.testMode, shuffleMode: options.shuffleMode, expiresAt: new Date(expiresAt),
                     players: { create: seat }, game: { create: { state: serializeGame(game) } },
                 } });
             } else {

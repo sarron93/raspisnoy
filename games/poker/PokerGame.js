@@ -1,3 +1,4 @@
+const crypto = require('node:crypto');
 const { Deck, SUITS, TOTAL_CARDS } = require('../shared/cardsDeck');
 
 const GameMode = {
@@ -11,10 +12,12 @@ const MODE_KEYS = Object.keys(GameMode);
 const JOKER_POWERS = ['high', 'low'];
 
 class OnlineGame {
-    constructor(roomId, maxPlayers) {
+    constructor(roomId, maxPlayers, shuffleMode = 'uniform') {
         this.roomId = roomId;
         this.gameType = 'poker';
         this.maxPlayers = maxPlayers;
+        this.shuffleMode = shuffleMode;
+        this.playedCards = [];
         this.players = [];
         this.gameState = 'waiting';
         this.cardsPerRound = 1;
@@ -97,14 +100,17 @@ class OnlineGame {
 
     startRound() {
         const mode = this.getCurrentMode();
+        // Cleared tricks are in playedCards. The last trick is still on the table.
+        this.deck = Deck.forRound(this.shuffleMode, this.deck,
+            this.playedCards.concat(this.cardsPlayedThisTrick.map(play => play.card)));
+        this.playedCards = [];
         this.resetTrick();
         this.currentTrick = 0;
         this.trickLeaderIdx = (this.dealerIdx + 1) % this.players.length;
         this.currentPlayerIdx = 0;
         this.biddingOrder = this.players.map((_, i) => (this.trickLeaderIdx + i) % this.players.length);
-        this.deck = new Deck();
         this.cardsPerRound = this.getCardsPerRound(this.modeRoundCount);
-        this.trumpCard = this.deck.cards[Math.floor(Math.random() * TOTAL_CARDS)];
+        this.trumpCard = this.deck.drawTrump();
         if (mode === GameMode.NO_TRUMP || this.trumpCard.suit === '♠') this.trumpCard = null;
         this.trumpSuit = this.trumpCard?.suit ?? null;
 
@@ -114,9 +120,7 @@ class OnlineGame {
             player.tricks = 0;
             player.hasBid = false;
         }
-        for (let i = 0; i < this.cardsPerRound; i++) {
-            for (const player of this.players) player.hand.push(this.deck.deal());
-        }
+        this.deck.dealHands(this.players, this.cardsPerRound, this.shuffleMode === 'home' ? this.trickLeaderIdx : 0);
         this.ensureJokerInDeal();
 
         this.gameState = mode.hasBidding ? 'bidding' : 'playing';
@@ -135,8 +139,8 @@ class OnlineGame {
         if (!this.testMode) return;
         const jokerIndex = this.deck.cards.findIndex(card => card.isSixSpades);
         if (jokerIndex === -1) return;
-        const player = this.players[Math.floor(Math.random() * this.players.length)];
-        const swapIndex = Math.floor(Math.random() * player.hand.length);
+        const player = this.players[crypto.randomInt(this.players.length)];
+        const swapIndex = crypto.randomInt(player.hand.length);
         const [joker] = this.deck.cards.splice(jokerIndex, 1);
         this.deck.cards.push(player.hand[swapIndex]);
         player.hand[swapIndex] = joker;
@@ -287,6 +291,9 @@ class OnlineGame {
         if (this.gameState !== 'playing' || !this.trickCompleted || this.currentTrick === this.cardsPerRound) {
             return { success: false, error: 'Нельзя очистить стол' };
         }
+        if (this.shuffleMode === 'home') {
+            for (const play of this.cardsPlayedThisTrick) this.playedCards.push(play.card);
+        }
         this.resetTrick();
         return { success: true, gameState: this.getGameState() };
     }
@@ -326,6 +333,7 @@ class OnlineGame {
         return {
             roomId: this.roomId,
             gameType: this.gameType,
+            shuffleMode: this.shuffleMode,
             gameState: this.gameState,
             selectedModeKeys: this.selectedModeKeys,
             availableModes: this.getAvailableModes(),
