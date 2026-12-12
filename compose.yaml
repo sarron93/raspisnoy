@@ -1,0 +1,67 @@
+services:
+  web:
+    image: nginx:stable-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "${HOST_PORT:-3000}:80"
+    volumes:
+      - ./docker/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  app:
+    build: .
+    init: true
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PORT: "3000"
+      DATABASE_URL: postgresql://raspisnoy@localhost/raspisnoy?host=/var/run/postgresql
+    volumes:
+      - pg_socket:/var/run/postgresql:ro
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:3000/health')
+          .then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  db:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    network_mode: none
+    command: ["postgres", "-c", "listen_addresses=", "-c", "hba_file=/etc/postgresql/pg_hba.conf"]
+    environment:
+      # Пароль нужен образу только для initdb. Администратор входит через peer.
+      POSTGRES_PASSWORD_FILE: /proc/sys/kernel/random/uuid
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - pg_socket:/var/run/postgresql
+      - ./docker/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      - ./docker/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      # При initdb временный сервер тоже принимает подключения через сокет.
+      test: ["CMD-SHELL", "test \"$$(cat /proc/1/comm)\" = postgres && psql -U raspisnoy -d raspisnoy -c 'SELECT 1'"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+volumes:
+  pg_data:
+  pg_socket:

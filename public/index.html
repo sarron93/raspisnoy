@@ -22,6 +22,10 @@
             <span><i class="dot" aria-hidden="true"></i> <b id="statPlayers">0</b> игроков онлайн</span>
             <span><b id="statRooms">0</b> активных комнат</span>
           </div>
+          <section class="lobby-panel saved-seats" id="savedSeatsPanel" aria-labelledby="savedSeatsTitle" hidden>
+            <h2 id="savedSeatsTitle">Незавершённые партии</h2>
+            <div id="savedSeats"></div>
+          </section>
           <div class="lobby-grid">
             <section class="lobby-panel menu-panel" aria-labelledby="entryTitle">
               <h2 id="entryTitle">За стол</h2>
@@ -69,6 +73,7 @@
           <div class="waiting-actions">
             <button type="button" id="startBtn" class="btn btn-primary hidden" onclick="game.startGame()">Начать игру</button>
             <p class="waiting-text">Ожидание игроков…</p>
+            <button type="button" class="btn btn-secondary" onclick="game.leaveRoom()">Покинуть комнату</button>
           </div>
         </div>
       </main>
@@ -130,7 +135,7 @@
         </div>
       </main>
     </div>
-    <script src="/socket.io/socket.io.js"></script>
+    <script src="transport.js"></script>
     <script src="card-face.js"></script>
     <script src="game.js"></script>
   </body>

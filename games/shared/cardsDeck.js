@@ -29,9 +29,10 @@ class Card {
 }
 
 class Deck {
-    constructor() {
-        this.cards = [];
-        this.createDeck();
+    /** @param {Card[] | null} [cards] Remaining cards, with the next card at the end. */
+    constructor(cards = null) {
+        if (cards === null) this.createDeck();
+        else this.cards = cards;
     }
 
     createDeck() {

@@ -7,24 +7,27 @@ const vm = require('node:vm');
 const Element = require('./helpers/element');
 
 function page(hand, changes = {}) {
-    const ids = ['playersArea', 'playerHand', 'controlArea', 'cardsOnTable'];
+    const ids = ['playersArea', 'playerHand', 'controlArea', 'cardsOnTable', 'menuScreen', 'gameScreen', 'waitingScreen', 'roomConnectionNotice'];
     const elements = Object.fromEntries(ids.map(id => [id, new Element()]));
     const sent = [];
-    const socket = {
-        connected: true, on() {}, emit(name, data) { sent.push({ name, ...JSON.parse(JSON.stringify(data)) }); },
-    };
     const session = vm.createContext({
-        document: { createElement: tag => new Element(tag), getElementById: id => elements[id] },
-        io: () => socket, console: { log() {} }, setInterval() {}, setTimeout() {},
+        document: { createElement: tag => new Element(tag), getElementById: id => elements[id], addEventListener() {} },
+        fetch(url, { body }) {
+            const { actionId, ...data } = JSON.parse(body);
+            sent.push({ url, ...data });
+            return new Promise(() => {});
+        },
+        crypto, AbortController, console: { log() {} }, setTimeout() {}, clearTimeout() {},
     });
-    const facePath = path.join(__dirname, '../public/card-face.js');
-    vm.runInContext(fs.readFileSync(facePath, 'utf8'), session);
+    for (const file of ['card-face.js', 'transport.js']) {
+        vm.runInContext(fs.readFileSync(path.join(__dirname, '../public', file), 'utf8'), session);
+    }
     const game = vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/game.js'), 'utf8') + '\ngame', session);
     game.roomId = 'ABC123';
     game.playerIdx = 0;
-    game.membership = { roomId: game.roomId };
+    game.transport.session = { roomId: game.roomId, resumeToken: 'a'.repeat(64) };
     game.gameState = {
-        gameType: 'poker', gameState: 'playing', roundNumber: 1, currentTrick: 0, modeIdx: 1,
+        gameType: 'poker', version: 3, gameState: 'playing', roundNumber: 1, currentTrick: 0, modeIdx: 1,
         currentPlayer: 0, trickLeader: 0, cardsOnTable: [], players: [{ name: 'Лев' }, { name: 'Ира' }], ...changes,
     };
     game.myHand = game.prepareCards(hand);
@@ -49,7 +52,7 @@ test('selection follows sorted cards and sends the original hand index exactly o
     const play = buttonWith(controlArea, 'Сыграть A♥');
     play.onclick();
     play.onclick();
-    assert.deepEqual(sent, [{ name: 'playCard', cardIdx: 1, action: null, roomId: 'ABC123' }]);
+    assert.deepEqual(sent, [{ url: '/api/rooms/ABC123/play', cardIdx: 1, action: null, version: 3 }]);
     assert.equal(game.myHand.length, 2);
 });
 
@@ -100,7 +103,7 @@ test('blind bidding hides even a previously visible hand and retains legal bids 
     assert.equal(sent[0].bid, 2);
     game.gameState.players[0].hasBid = true;
     game.gameState.gameState = 'playing';
-    game.isProcessing = false;
+    delete game.transport.session.pending;
     render();
     assert.equal(cards(playerHand).length, 1);
     assert.doesNotMatch(controlArea.textContent, /карты скрыты/i);
@@ -116,7 +119,7 @@ test('Kozel multi-card attacks lock the suit and preserve server indices alongsi
     cards(playerHand)[0].onclick();
     assert.equal(cards(playerHand).filter(pressed).length, 2);
     buttonWith(controlArea, 'Ходить').onclick();
-    assert.deepEqual(sent, [{ name: 'playCard', cardIdx: [0, 1], action: 'attack', roomId: 'ABC123' }]);
+    assert.deepEqual(sent, [{ url: '/api/rooms/ABC123/play', cardIdx: [0, 1], action: 'attack', version: 3 }]);
 });
 
 for (const [command, label] of [['beat', 'Отбить'], ['discard', 'Скинуть']]) {
@@ -128,7 +131,7 @@ for (const [command, label] of [['beat', 'Отбить'], ['discard', 'Скин�
         cards(playerHand)[1].onclick();
         assert.ok(cards(playerHand)[0].disabled);
         buttonWith(controlArea, label).onclick();
-        assert.deepEqual(sent, [{ name: 'playCard', cardIdx: [0], action: command, roomId: 'ABC123' }]);
+        assert.deepEqual(sent, [{ url: '/api/rooms/ABC123/play', cardIdx: [0], action: command, version: 3 }]);
     });
 }
 
@@ -139,7 +142,7 @@ test('Kozel combinations remain available to the player outside their ordinary t
     render();
     assert.ok(cards(playerHand).every(node => node.disabled));
     buttonWith(controlArea, 'Молотка').onclick();
-    assert.deepEqual(sent, [{ name: 'playCombo', comboType: 'hammer', roomId: 'ABC123' }]);
+    assert.deepEqual(sent, [{ url: '/api/rooms/ABC123/combo', comboType: 'hammer', version: 3 }]);
 });
 
 test('a joker request allows a free discard when void, while an ordinary lead requires trump', () => {

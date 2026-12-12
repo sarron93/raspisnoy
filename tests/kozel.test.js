@@ -11,6 +11,14 @@ function startGame() {
     return game;
 }
 
+test('Kozel keeps stable player IDs private even when sending a hand', () => {
+    const game = startGame();
+    assert.deepEqual(game.players.map(p => p.playerId), ['first', 'second']);
+    for (const state of [game.getGameState(), game.getGameStateWithHand(0)]) {
+        assert.ok(state.players.every(player => !('playerId' in player) && !('hand' in player)));
+    }
+});
+
 test('a rejected multi-card move leaves the same cards at the same hand positions', () => {
     const game = startGame();
     const hand = [

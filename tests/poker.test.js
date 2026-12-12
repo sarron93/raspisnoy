@@ -5,7 +5,7 @@ const { Card, Deck } = require('../games/shared/cardsDeck');
 
 function room(mode = 'CLASSIC', seats = 2) {
     const game = new OnlineGame('test', 4);
-    for (let idx = 0; idx < seats; idx++) game.addPlayer('socket' + idx, 'Player ' + idx);
+    for (let idx = 0; idx < seats; idx++) game.addPlayer('seat-' + idx, 'Player ' + idx);
     assert.equal(game.setRoomModes([mode]).success, true);
     return game;
 }
@@ -23,6 +23,14 @@ test('only known modes can be selected in the lobby', () => {
     const game = room();
     assert.equal(game.setRoomModes(['constructor', '__proto__']).success, false);
     assert.deepEqual(game.selectedModeKeys, ['CLASSIC']);
+});
+
+test('poker keeps stable player IDs private even when sending a hand', () => {
+    const game = room();
+    assert.deepEqual(game.players.map(p => p.playerId), ['seat-0', 'seat-1']);
+    for (const state of [game.getGameState(), game.getGameStateWithHand(0)]) {
+        assert.ok(state.players.every(player => !('playerId' in player) && !('hand' in player)));
+    }
 });
 
 test('poker deals shared cards and rejects starting or joining an active campaign', () => {
