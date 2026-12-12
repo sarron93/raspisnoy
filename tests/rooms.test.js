@@ -1,8 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { createHmac } = require('node:crypto');
 const registerRooms = require('../rooms');
 
-function setup() {
+function setup(botToken = '') {
     const sockets = new Map();
     const timers = new Map();
     let onConnection;
@@ -34,13 +35,13 @@ function setup() {
         },
         clearTimeout(id) { timers.delete(id); },
     };
-    registerRooms(io, clock);
-    function connect() {
+    registerRooms(io, clock, botToken);
+    function connect(auth) {
         const id = 'client-' + ++nextId;
         const handlers = new Map();
         const messages = [];
         const socket = {
-            id, groups: new Set([id]), messages,
+            id, groups: new Set([id]), messages, handshake: { auth },
             on(event, handler) { handlers.set(event, handler); },
             emit(event, data) { messages.push({ event, data: JSON.parse(JSON.stringify(data)) }); },
             send(event, data) { handlers.get(event)(data); },
@@ -66,6 +67,50 @@ function setup() {
     }
     return { connect, lobby, advance };
 }
+
+function signedLaunch(firstName, date = Math.floor(Date.now() / 1000)) {
+    const user = JSON.stringify({ id: 123456789, first_name: firstName });
+    const key = createHmac('sha256', 'WebAppData').update('test-only').digest();
+    const hash = createHmac('sha256', key).update(`auth_date=${date}\nquery_id=a+b\nuser=${user}`).digest('hex');
+    return new URLSearchParams({ user, hash, query_id: 'a+b', auth_date: date }).toString();
+}
+
+test('signed Telegram names override create/join payloads at the same table as web guests', () => {
+    const { connect } = setup('test-only');
+    const host = connect({ initData: signedLaunch('  Лев & К  ') });
+    assert.equal(host.last('telegramName'), 'Лев & К');
+    host.send('createRoom', { playerName: 'Fake' });
+    const { roomId } = host.last('roomCreated');
+    const friend = connect({ initData: signedLaunch('Ира') });
+    friend.send('joinRoom', { roomId, playerName: 'Fake' });
+    const guest = connect({ telegramId: 123456789, first_name: 'Fake' });
+    guest.send('joinRoom', { roomId, playerName: ' Web ' });
+    assert.deepEqual(guest.last('roomJoined').state.players.map(p => p.name), ['Лев & К', 'Ира', 'Web']);
+    assert.doesNotMatch(JSON.stringify(guest.messages), /telegramName|123456789|initData|query_id/);
+});
+
+test('bad signatures, duplicate fields and expired or future Telegram claims cannot create a seat', () => {
+    const { connect } = setup('test-only');
+    const now = Math.floor(Date.now() / 1000);
+    const valid = signedLaunch('Alice');
+    for (const initData of [valid.replace('Alice', 'Bob'), valid + '&user=x', 'hash=ff',
+        signedLaunch('Alice', now - 86401), signedLaunch('Alice', now + 3600), signedLaunch('Alice', 'bad')]) {
+        const client = connect({ initData });
+        assert.equal(client.last('telegramName'), undefined);
+        client.send('createRoom', { playerName: 'Fake' });
+        assert.equal(client.last('roomCreated'), undefined);
+        assert.ok(client.last('error'));
+    }
+});
+
+test('without a bot token a Telegram launch uses the usual guest name checks', () => {
+    const guest = setup().connect({ initData: signedLaunch('Alice') });
+    assert.equal(guest.last('telegramName'), undefined);
+    guest.send('createRoom', { telegramId: 123456789 });
+    assert.ok(guest.last('error'));
+    guest.send('createRoom', { playerName: 'Guest' });
+    assert.equal(guest.last('roomCreated').state.players[0].name, 'Guest');
+});
 
 test('the remaining lobby player becomes host and can start with the correct seat', () => {
     const { players: [host, next, guest], roomId } = setup().lobby('poker', 3);

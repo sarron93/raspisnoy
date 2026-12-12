@@ -27,8 +27,8 @@ const SEATS = {
 };
 
 class OnlinePokerGame {
-    constructor() {
-        this.socket = io();
+    constructor(socket) {
+        this.socket = socket;
         this.gameType = 'poker';
         this.roomId = null;
         this.playerIdx = null;
@@ -1355,4 +1355,70 @@ class OnlinePokerGame {
     }
 }
 
-const game = new OnlinePokerGame();
+function validInvite(roomId, gameType) {
+    return /^[0-9a-f]{6}$/i.test(roomId) && ['poker', 'kozel'].includes(gameType);
+}
+
+function setupLaunch() {
+    if (!globalThis.location) return false;
+    const query = new URLSearchParams(location.search);
+    const roomId = query.get('room');
+    const gameType = query.get('game');
+    if (validInvite(roomId, gameType)) {
+        document.getElementById('roomIdInput').value = roomId.toUpperCase();
+        document.getElementById('gameTypeSelect').value = gameType;
+    }
+
+    const hash = new URLSearchParams(location.hash.slice(1));
+    return query.get('tg') === '1' || [query, hash].some(params =>
+        params.has('tgWebAppData') || params.has('tgWebAppVersion') || params.has('tgWebAppPlatform'));
+}
+
+function setupTelegram(game, app) {
+    document.documentElement.classList.add('telegram');
+    if (typeof app.initData === 'string' && app.initData) game.socket.auth = { initData: app.initData };
+    game.socket.on('telegramName', name => {
+        const input = document.getElementById('playerName');
+        input.value = name;
+        input.readOnly = true;
+    });
+
+    if (location.protocol === 'https:' && typeof app.openTelegramLink === 'function') {
+        const share = document.getElementById('shareRoomBtn');
+        share.hidden = false;
+        share.onclick = () => {
+            if (!game.canUseRoom() || game.gameState?.gameState !== 'waiting') return;
+            const { roomId, gameType } = game.gameState;
+            if (!validInvite(roomId, gameType)) return;
+            const invite = `${location.origin}/?room=${roomId}&game=${gameType}`;
+            app.openTelegramLink('https://t.me/share/url?url=' + encodeURIComponent(invite));
+        };
+    }
+
+    try {
+        app.ready?.();
+        app.expand?.();
+    } catch {
+        // The native bridge may be unavailable even if the script loaded.
+    }
+}
+
+function connectTelegram(game) {
+    const script = document.createElement('script');
+    script.src = 'https://telegram.org/js/telegram-web-app.js';
+    script.referrerPolicy = 'no-referrer';
+    const timeout = setTimeout(connect, 5000);
+    function connect(app) {
+        clearTimeout(timeout);
+        script.onload = script.onerror = null;
+        if (app) setupTelegram(game, app);
+        game.socket.connect();
+    }
+    script.onload = () => connect(globalThis.Telegram?.WebApp);
+    script.onerror = () => connect();
+    document.head.append(script);
+}
+
+const telegramLaunch = setupLaunch();
+const game = new OnlinePokerGame(telegramLaunch ? io({ autoConnect: false }) : io());
+if (telegramLaunch) connectTelegram(game);

@@ -1,4 +1,5 @@
 const { randomBytes } = require('node:crypto');
+const verifiedTelegramName = require('./telegram-auth');
 const PokerGame = require('./games/poker/PokerGame');
 const KozelGame = require('./games/kozel/KozelGame');
 
@@ -105,7 +106,7 @@ class GameRoom {
     }
 }
 
-function registerRooms(io, clock = globalThis) {
+function registerRooms(io, clock = globalThis, botToken = process.env.TELEGRAM_BOT_TOKEN) {
     const rooms = new Map();
     let totalRoomsCreated = 0;
 
@@ -144,6 +145,11 @@ function registerRooms(io, clock = globalThis) {
     }
 
     io.on('connection', socket => {
+        const initData = socket.handshake?.auth?.initData;
+        const verifyLaunch = botToken && initData !== undefined;
+        const telegramName = verifyLaunch ? verifiedTelegramName(initData, botToken) : null;
+        if (telegramName) socket.emit('telegramName', telegramName);
+
         let membership;
         function currentRoom() {
             if (!membership || membership.player.socketId !== socket.id) return;
@@ -165,8 +171,9 @@ function registerRooms(io, clock = globalThis) {
 
         function join(data, create) {
             if (currentRoom()) return socket.emit('error', 'Вы уже за столом');
-            const name = typeof data?.playerName === 'string' ? data.playerName.trim() : '';
-            if (!name || name.length > 20) return socket.emit('error', 'Введите имя длиной от 1 до 20 символов');
+            if (verifyLaunch && !telegramName) return socket.emit('error', 'Не удалось подтвердить данные Telegram. Откройте игру заново.');
+            const name = telegramName ?? (typeof data?.playerName === 'string' ? data.playerName.trim() : '');
+            if (!data || !name || name.length > 20) return socket.emit('error', 'Введите имя длиной от 1 до 20 символов');
             const type = data.gameType ?? 'poker';
             if (!['poker', 'kozel'].includes(type)) return socket.emit('error', 'Неизвестная игра');
             let room;

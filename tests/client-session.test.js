@@ -17,11 +17,12 @@ function state(gameState, changes = {}) {
 }
 
 // Each VM is a fresh page. Only the supplied storage survives a page reload.
-function page(storage = new Map()) {
+function page(storage = new Map(), url = 'https://table.test/') {
     const listeners = new Map();
     const sent = [];
     const socket = {
         connected: true,
+        connect() { this.connected = true; listeners.get('connect')(); },
         on(name, callback) { listeners.set(name, callback); },
         emit(name, payload) { sent.push({ name, payload: JSON.parse(JSON.stringify(payload || {})) }); },
     };
@@ -29,9 +30,19 @@ function page(storage = new Map()) {
     for (const id of ['displayRoomId', 'connectionStatus', 'roomConnectionNotice', 'waitingScreen', 'gameScreen', 'menuScreen']) {
         nodes.set(id, { textContent: '', classList: { contains: () => false, toggle() {} } });
     }
-    const document = { getElementById: id => nodes.get(id) || null };
+    nodes.set('playerName', { value: '' });
+    nodes.set('gameTypeSelect', { value: 'poker' });
+    nodes.set('roomIdInput', { value: '' });
+    nodes.set('shareRoomBtn', { hidden: true });
+    const scripts = [];
+    const document = {
+        getElementById: id => nodes.get(id) || null,
+        createElement: tag => ({ tag }), head: { append: script => scripts.push(script) },
+        documentElement: { classList: new Set() },
+    };
     const context = vm.createContext({
-        io: () => socket, document,
+        io(options) { socket.connected = options?.autoConnect !== false; return socket; },
+        document, location: new URL(url), URL, URLSearchParams,
         sessionStorage: {
             getItem: key => storage.get(key) || null,
             setItem: (key, value) => storage.set(key, value),
@@ -52,9 +63,64 @@ function page(storage = new Map()) {
         nodes.set('jokerChoiceModal', { remove: () => nodes.delete('jokerChoiceModal') });
     };
     const receive = (name, data) => listeners.get(name)?.(data);
-    receive('connect');
-    return { game, receive, sent, storage, screens, socket, nodes, jokerDialogs };
+    if (socket.connected) receive('connect');
+    return { game, receive, sent, storage, screens, socket, nodes, jokerDialogs, scripts, context };
 }
+
+test('a Telegram lobby shares a clean HTTPS invite that prefills the web menu without joining', () => {
+    const tab = page(undefined, 'https://table.test/?tg=1&other=private#secret');
+    assert.equal(tab.scripts[0]?.src, 'https://telegram.org/js/telegram-web-app.js');
+    assert.equal(tab.socket.connected, false);
+    const calls = [];
+    tab.context.Telegram = { WebApp: {
+        initData: 'signed-launch', initDataUnsafe: { user: { first_name: 'Fake' } },
+        ready: () => calls.push('ready'), expand: () => calls.push('expand'),
+        openTelegramLink: link => calls.push(link),
+    } };
+    tab.scripts[0].onload();
+    assert.deepEqual(calls, ['ready', 'expand']);
+    assert.equal(tab.socket.connected, true);
+    assert.equal(tab.socket.auth.initData, 'signed-launch');
+    assert.equal(tab.nodes.get('playerName').value, '');
+    tab.receive('telegramName', 'Лев');
+    assert.equal(tab.nodes.get('playerName').value, 'Лев');
+    tab.receive('roomCreated', { ...seat, state: state('waiting', { gameType: 'kozel' }) });
+    const button = tab.nodes.get('shareRoomBtn');
+    assert.equal(button.hidden, false);
+    button.onclick();
+    const share = new URL(calls.pop());
+    assert.equal(share.origin + share.pathname, 'https://t.me/share/url');
+    const invite = share.searchParams.get('url');
+    assert.equal(invite, 'https://table.test/?room=ABC123&game=kozel');
+    tab.receive('gameState', state('playing', { gameType: 'kozel' }));
+    button.onclick();
+    assert.equal(calls.length, 2);
+
+    const web = page(undefined, invite);
+    assert.equal(web.scripts.length, 0);
+    assert.equal(web.nodes.get('shareRoomBtn').hidden, true);
+    assert.equal(web.nodes.get('roomIdInput').value, 'ABC123');
+    assert.equal(web.nodes.get('gameTypeSelect').value, 'kozel');
+    assert.deepEqual(web.sent, []);
+    web.nodes.get('playerName').value = 'Guest';
+    web.game.joinRoom();
+    assert.deepEqual(web.sent[0], { name: 'joinRoom', payload: { roomId: 'ABC123', gameType: 'kozel', playerName: 'Guest' } });
+});
+
+test('bad invites are ignored and a failed Telegram SDK still permits guest play', () => {
+    for (const query of ['room=ABC12Z&game=kozel', 'room=ABC123&game=other']) {
+        const tab = page(undefined, 'https://table.test/?' + query);
+        assert.equal(tab.nodes.get('roomIdInput').value, '');
+        assert.equal(tab.nodes.get('gameTypeSelect').value, 'poker');
+    }
+    const tab = page(undefined, 'https://table.test/#tgWebAppData=launch');
+    tab.scripts[0].onerror();
+    assert.equal(tab.socket.auth, undefined);
+    assert.equal(tab.nodes.get('shareRoomBtn').hidden, true);
+    tab.nodes.get('playerName').value = 'Guest';
+    tab.game.createRoom();
+    assert.equal(tab.sent[0].name, 'createRoom');
+});
 
 test('a reload resumes the seat with its tab credential and restores a private hand', () => {
     const tab = page();
