@@ -33,6 +33,7 @@ function restoreGame(snapshot) {
     if (game.trumpCard) game.trumpCard = restoreCard(game.trumpCard);
 
     if (game instanceof PokerGame) {
+        game.playedCards = game.playedCards.map(restoreCard);
         game.cardsPlayedThisTrick.forEach(restorePlay);
         if (game.pendingJoker) restorePlay(game.pendingJoker);
     } else {

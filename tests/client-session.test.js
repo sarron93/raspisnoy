@@ -134,7 +134,7 @@ test('a lost create response survives a reload with the same bearer and no dupli
     assert.equal(create.url, '/api/rooms');
     assert.equal(create.method, 'POST');
     assert.match(create.auth, /^Bearer [a-f0-9]{64}$/);
-    assert.deepEqual(create.body, { playerName: 'Masha', gameType: 'poker', maxPlayers: 4, testMode: true });
+    assert.deepEqual(create.body, { playerName: 'Masha', gameType: 'poker', maxPlayers: 4, testMode: true, shuffleMode: 'uniform' });
     const reload = page(tab.storage);
     assert.equal(reload.last().auth, create.auth);
     assert.deepEqual(reload.last().body, create.body);
@@ -142,6 +142,22 @@ test('a lost create response survives a reload with the same bearer and no dupli
     assert.equal(reload.game.playerIdx, 0);
     assert.equal(reload.delay(), 3000);
     assert.doesNotMatch([...tab.storage.values()].join(''), /hand|Masha/);
+});
+
+test('the shuffle selector applies to new rooms, while guests see the host choice', async () => {
+    const host = page();
+    await host.reply(lobby);
+    host.nodes.shuffleMode.value = 'home';
+    host.game.createRoom();
+    assert.equal(host.last().body.shuffleMode, 'home');
+    const guest = page();
+    await guest.reply({ ...lobby, rooms: [{ roomId, gameType: 'poker', shuffleMode: 'home', playerCount: 1, maxPlayers: 4, hasSpace: true }] });
+    assert.match(guest.nodes.roomsList.textContent, /Домашняя/);
+    guest.nodes.shuffleMode.value = 'uniform';
+    guest.game.joinRoom();
+    assert.ok(!('shuffleMode' in guest.last().body));
+    await guest.reply({ roomId, state: state('waiting', { shuffleMode: 'home' }) });
+    assert.match(guest.nodes.roomShuffle.textContent, /Домашняя/);
 });
 
 test('a reload resumes the private seat and sends a bid with the current version', async () => {

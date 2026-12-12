@@ -1,4 +1,4 @@
-const { Deck, TOTAL_CARDS } = require('../shared/cardsDeck');
+const { Deck } = require('../shared/cardsDeck');
 
 const KOZEL_CARD_POINTS = { 'A': 11, '10': 10, 'K': 4, 'Q': 3, 'J': 2, '9': 0, '8': 0, '7': 0, '6': 0 };
 
@@ -22,10 +22,11 @@ function getKozelPenalty(points, handLength) {
 }
 
 class KozelGame {
-    constructor(roomId) {
+    constructor(roomId, shuffleMode = 'uniform') {
         this.roomId = roomId;
         this.gameType = 'kozel';
         this.maxPlayers = 2;
+        this.shuffleMode = shuffleMode;
 
         this.players = [];
         this.roundNumber = 0;
@@ -93,7 +94,7 @@ class KozelGame {
 
     startRound() {
         this.roundNumber++;
-        this.deck = new Deck();
+        this.deck = Deck.forRound(this.shuffleMode, this.deck, this.captured.flat());
 
         this.tableAttack = [];
         this.tableDefense = [];
@@ -109,20 +110,15 @@ class KozelGame {
 
         // В "Козле" козырь берём из колоды, но не вынимаем его:
         // чтобы 6♠ (джокер) точно участвовала в раздаче.
-        const trumpIndex = Math.floor(Math.random() * this.deck.cards.length);
-        this.trumpCard = this.deck.cards[trumpIndex] || null;
+        this.trumpCard = this.deck.drawTrump();
         this.trumpSuit = this.trumpCard ? this.trumpCard.suit : null;
 
         // Правило: если козырем становится пика — играется бескозырка (козырей нет)
         if (this.trumpSuit === '♠') this.trumpSuit = null;
 
         // Раздача: по 4 карты каждому
-        for (let i = 0; i < 4; i++) {
-            for (let p = 0; p < 2; p++) {
-                const card = this.deck.deal();
-                if (card) this.players[p].hand.push(card);
-            }
-        }
+        const firstSeat = this.shuffleMode === 'home' ? (this.dealerIdx + 1) % this.players.length : 0;
+        this.deck.dealHands(this.players, 4, firstSeat);
 
         this.currentPlayerIdx = this.firstPlayerIdx;
     }
@@ -453,6 +449,7 @@ class KozelGame {
         return {
             roomId: this.roomId,
             gameType: 'kozel',
+            shuffleMode: this.shuffleMode,
             gameState: this.gameState,
             selectedModeKeys: [],
             availableModes: [],

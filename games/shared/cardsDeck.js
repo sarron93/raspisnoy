@@ -1,5 +1,4 @@
-// Shared deck/card implementation for all game modes.
-// Keep this file dependency-free so it can be reused by both modules.
+const crypto = require('node:crypto');
 
 const SUITS = ['♠', '♥', '♦', '♣'];
 const RANKS = ['6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A'];
@@ -28,30 +27,71 @@ class Card {
     }
 }
 
+function orderedCards() {
+    return SUITS.flatMap(suit => RANKS.map(rank => new Card(suit, rank, suit === '♠' && rank === '6')));
+}
+
+function overhand(cards) {
+    const result = [];
+    // Take packets off the top, preserving the order inside each packet.
+    for (let end = cards.length; end > 0;) {
+        const start = end - 1 - crypto.randomInt(Math.min(6, end));
+        result.push(...cards.slice(start, end));
+        end = start;
+    }
+    return result;
+}
+
+function riffle(cards) {
+    // Each bit chooses a half. Counting left-hand choices gives the binomial
+    // cut and the choices themselves interleave the halves in their original order.
+    const fromLeft = cards.map(() => crypto.randomInt(2));
+    let left = 0;
+    let right = fromLeft.reduce((sum, bit) => sum + bit, 0);
+    return fromLeft.map(bit => bit ? cards[left++] : cards[right++]);
+}
+
+function homeShuffle(cards) {
+    for (let i = 0; i < 3; i++) cards = overhand(cards);
+    for (let i = 0; i < 7; i++) cards = riffle(cards);
+    const cut = 1 + crypto.randomInt(cards.length - 1);
+    return cards.slice(cut).concat(cards.slice(0, cut));
+}
+
 class Deck {
-    /** @param {Card[] | null} [cards] Remaining cards, with the next card at the end. */
+    /** @param {Card[] | null} [cards] A saved deck must retain its exact draw order. */
     constructor(cards = null) {
-        if (cards === null) this.createDeck();
-        else this.cards = cards;
+        this.cards = cards ?? orderedCards();
+        if (cards === null) this.shuffle();
     }
 
-    createDeck() {
-        this.cards = [];
-        for (const suit of SUITS) {
-            for (const rank of RANKS) {
-                const isSixSpades = suit === '♠' && rank === '6';
-                this.cards.push(new Card(suit, rank, isSixSpades));
-            }
+    static forRound(mode, previous, played) {
+        if (mode === 'uniform') return new Deck();
+        if (mode !== 'home') throw new TypeError('Unknown shuffle mode');
+        const cards = previous ? previous.cards.concat(played) : orderedCards();
+        if (cards.length !== TOTAL_CARDS || new Set(cards.map(c => c.rank + c.suit)).size !== TOTAL_CARDS) {
+            throw new Error('Cannot shuffle an incomplete or duplicated deck');
         }
-        this.shuffle();
+        for (const card of cards) card.jokerPower = null;
+        return new Deck(homeShuffle(cards));
     }
 
     shuffle() {
-        // Both games use the same two-pass shuffle.
-        for (let pass = 0; pass < 2; pass++) {
-            for (let i = this.cards.length - 1; i > 0; i--) {
-                const j = Math.floor(Math.random() * (i + 1));
-                [this.cards[i], this.cards[j]] = [this.cards[j], this.cards[i]];
+        for (let i = this.cards.length - 1; i > 0; i--) {
+            const j = crypto.randomInt(i + 1);
+            [this.cards[i], this.cards[j]] = [this.cards[j], this.cards[i]];
+        }
+    }
+
+    drawTrump() {
+        // The card stays in the pack and may still be dealt.
+        return this.cards[crypto.randomInt(this.cards.length)];
+    }
+
+    dealHands(players, count, firstSeat) {
+        for (let i = 0; i < count; i++) {
+            for (let j = 0; j < players.length; j++) {
+                players[(firstSeat + j) % players.length].hand.push(this.deal());
             }
         }
     }
