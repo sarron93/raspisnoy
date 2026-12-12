@@ -54,19 +54,22 @@
     outline-offset: 2px;
     box-shadow: 0 3px 15px #e6b75344, 0 7px 12px #080f0a77;
 }
-.hand-long {
+.hand.hand-long {
+    --columns: var(--hand-size);
     flex: 1;
-    justify-content: flex-start;
-    overflow-x: auto;
-    padding-inline: 8px;
-    scrollbar-width: thin;
-    scrollbar-color: #6b785e #1a2a20;
+    display: grid;
+    /* Only the exposed edges shrink. Reserve a full card for the end of each row. */
+    grid-template-columns: repeat(calc(var(--columns) - 1), minmax(0, calc(var(--card-w) * .68))) var(--card-w);
+    justify-content: center;
+    height: auto;
+    padding: 24px 4px 14px;
 }
 .hand-long .in-hand {
     --offset: 0px;
     --twist: 0deg;
-    margin-left: calc(var(--card-w) * -.4);
+    margin-left: 0;
 }
-.hand-long .in-hand:first-child { margin-left: 0; }
+.hand-long .corner i { font-size: 19cqw; }
+.hand-full { --card-w: clamp(68px, 6vw, 102px); }
 .hand-hidden-message { margin: auto; color: var(--muted); font: italic 17px/1.5 var(--serif); text-align: center; }
 .hand:empty { height: 75px; }

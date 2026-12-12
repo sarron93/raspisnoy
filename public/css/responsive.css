@@ -9,7 +9,7 @@
       .move { width:146px }
       .arena { height:345px }
     }
-    @media(max-width:760px) {
+    @media(max-width:760px), (max-width:1000px) and (max-height:500px) {
       .mast-inner,.game-main { width:calc(100% - 36px) }
       .mast-inner { height:56px }
       .brand { font-size:20px; gap:8px }
@@ -42,7 +42,7 @@
       .played { --w:clamp(51px,15vw,68px); top:53% }
       .played.w { --dx:calc(var(--w) * -.77); --dy:11px }
       .played.e { --dx:calc(var(--w) * .77); --dy:12px }
-      .played.n { --dy:-15px }
+      .played.n { --dy:-15px; --seat-height:78px }
       .played.s { --dy:34px }
       .your-seat { font-size:11px; height:25px; bottom:1px }
       .hand-section { margin-top:18px; padding-top:17px }
@@ -65,18 +65,12 @@
     }
 
 @media (max-width: 1050px) and (min-width: 761px) {
-    .hand:has(> .in-hand:nth-child(6):last-child) { --card-w: clamp(61px, 7vw, 74px); }
+    .hand:where(:has(> .in-hand:nth-child(6):last-child)) { --card-w: clamp(61px, 7vw, 74px); }
 }
 @media (max-width: 760px) {
     .hand-heading { flex-wrap: nowrap; flex: none; }
-    .hand:has(> .in-hand:nth-child(6):last-child) { --card-w: clamp(62px, 18.5vw, 96px); }
-    .hand.hand-long {
-        justify-content: flex-start;
-        padding-inline: 8px;
-        margin-inline: -4px;
-    }
-    .hand-long .in-hand { margin-left: calc(var(--card-w) * -.4); }
-    .hand-long .in-hand:first-child { margin-left: 0; }
+    .hand:where(:has(> .in-hand:nth-child(6):last-child)) { --card-w: clamp(62px, 18.5vw, 96px); }
+    .hand.hand-long { --card-w: clamp(62px, min(18vw, 8.5svh), 78px); }
     .hand:empty { height: 36px; }
     .kozel-piles { --pile-w: clamp(43px, 13vw, 64px); inset: 78px 12px 34px; column-gap: 10px; }
     .kozel-pile { max-width: calc(50% - 5px); }
@@ -87,4 +81,56 @@
     .server-stats { gap: 14px; font-size: 12px; margin-bottom: 18px; }
     .lobby-grid { grid-template-columns: 1fr; gap: 13px; }
     .waiting-actions { flex-wrap: wrap; }
+}
+/* Leave room for the header and page padding. The felt can shrink before the hand does. */
+.game:has(.hand-long) {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100svh - 125px);
+}
+.game:has(.hand-long) .arena { min-height: 300px; }
+.game:has(.hand-long) > :not(.arena) { flex: none; }
+@media (max-width: 760px) {
+    .game:has(.hand-long) { max-height: calc(100svh - 93px); }
+    .game:has(.hand-long) .arena { min-height: 238px; }
+}
+@media (max-width: 760px) and (max-height: 710px) {
+    .game-main:has(.hand-long) { padding-top: 6px; }
+    .game:has(.hand-long) .arena { min-height: 220px; }
+    .game:has(.hand-long) .hand-section { margin-top: 6px; padding-top: 6px; }
+    .game:has(.hand-long) .table-state { margin-top: 4px; }
+    .game:has(.hand-long) h1 { font-size: 30px; }
+    .hand.hand-long { padding-block: 20px 6px; }
+}
+@media (min-width: 761px) and (max-width: 1200px) {
+    .hand.hand-full { --card-w: clamp(62px, 8.5vmin, 80px); }
+}
+@media (max-width: 610px),
+       (min-width: 761px) and (max-width: 1200px),
+       (max-width: 760px) and (max-height: 500px) {
+    .hand.hand-full {
+        /* repeat() rounds a half column up, so odd hands start with the longer row. */
+        --columns: calc(var(--hand-size) / 2);
+        grid-template-rows: calc(var(--card-w) * .95) auto;
+    }
+}
+/* On a landscape phone, keep the hand next to the table throughout the deal. */
+@media (min-width: 568px) and (max-width: 1000px) and (max-height: 500px) {
+    .mast-inner { height: 44px; }
+    .game-main { padding-top: 6px; }
+    .game-layout .game {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-rows: auto 1fr;
+        column-gap: 20px;
+        max-height: none;
+    }
+    .game-layout .game .arena { min-height: 200px; height: calc(100svh - 126px); }
+    .game .played { --w: clamp(45px, 14svh, 64px); }
+    .game-layout .game h1 { font-size: 26px; }
+    .game .table-state { margin-top: 4px; }
+    .game-layout .game .hand-section { grid-area: 1 / 2 / 3; margin: 0; padding: 0; border: 0; }
+    .game .hand { --card-w: clamp(56px, min(10vw, 16svh), 78px); }
+    .game .hand-long { padding-block: 20px 6px; }
+    .game .bid-options { gap: 4px; }
 }

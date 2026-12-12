@@ -36,6 +36,7 @@ function page(hand, changes = {}) {
 }
 
 const card = (rank, suit) => ({ rank, suit, value: ({ J: 11, Q: 12, K: 13, A: 14 })[rank] || Number(rank), isSixSpades: rank === '6' && suit === '♠' });
+const fullHand = () => ['♠', '♦'].flatMap(suit => ['6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A'].map(rank => card(rank, suit)));
 const cards = hand => hand.find(node => node.classList.contains('in-hand'));
 const buttonWith = (area, text) => area.find(node => node.tagName === 'button' && node.textContent.includes(text))[0];
 const pressed = node => node.getAttribute('aria-pressed') === 'true';
@@ -73,8 +74,7 @@ test('one legal follower is preselected, a stale confirmation cannot play in the
 });
 
 test('the 18-card hand retains every card, both rank corners and a distinct joker', () => {
-    const hand = ['♠', '♦'].flatMap(suit => ['6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A'].map(rank => card(rank, suit)));
-    const { playerHand, render } = page(hand);
+    const { playerHand, render } = page(fullHand());
     render();
     const buttons = cards(playerHand);
     assert.equal(buttons.length, 18);
@@ -85,6 +85,18 @@ test('the 18-card hand retains every card, both rank corners and a distinct joke
     assert.equal(ten.find(node => node.classList.contains('pip')).length, 10);
     for (const rank of ['J', 'Q', 'K', 'A']) {
         assert.ok(buttons.some(button => button.textContent.includes(rank + '♠')));
+    }
+});
+
+test('the layout follows the remaining hand and returns to a single row and then a fan', () => {
+    const { game, playerHand, render } = page(fullHand());
+    for (const size of [18, 17, 10, 9, 7, 6]) {
+        game.myHand = game.myHand.slice(0, size);
+        render();
+        assert.equal(playerHand.style['--hand-size'], String(size));
+        assert.equal(playerHand.classList.contains('hand-full'), size > 9);
+        assert.equal(playerHand.classList.contains('hand-long'), size > 6);
+        assert.deepEqual(cards(playerHand).map(button => button.dataset.cardId), game.myHand.map(card => String(card.id)));
     }
 });
 
