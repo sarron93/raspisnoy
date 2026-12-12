@@ -61,6 +61,11 @@ input[type=checkbox] { accent-color: var(--gold); }
     box-shadow: 0 8px 24px #101712aa;
     text-align: center;
 }
+.room-connection-notice:not([hidden]) { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 12px; }
+.saved-seats { padding-block: 18px 8px; margin-bottom: 18px; }
+.saved-seats h2 { margin-bottom: 12px; font-size: 22px; }
+#savedSeats { max-height: min(250px, 42vh); overflow-y: auto; }
+.seat-player { color: var(--cream); overflow-wrap: anywhere; font-weight: 600; }
 .rooms-empty { padding: 19px 0; border-top: 1px solid var(--line); color: #d9ddcf; line-height: 1.6; }
 .rooms-empty small, .room-details { color: var(--muted); }
 .room-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 0; border-top: 1px solid var(--line); }

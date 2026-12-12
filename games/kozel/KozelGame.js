@@ -60,19 +60,18 @@ class KozelGame {
         this.roundSummary = null; // итоги кона — хранится до нажатия "продолжить"
     }
 
-    addPlayer(socketId, name) {
+    addPlayer(playerId, name) {
         if (this.gameState !== 'waiting') return { success: false, error: 'Игра уже началась' };
         if (this.players.length >= 2) return { success: false, error: 'В Козле только 2 игрока' };
 
         this.players.push({
-            socketId,
+            playerId,
             name,
             hand: [],
             score: 0,
             bid: 0,
             tricks: 0,
             hasBid: true,
-            isConnected: true,
         });
 
         return { success: true, playerIdx: this.players.length - 1 };
@@ -156,9 +155,8 @@ class KozelGame {
         return false;
     }
 
-    // cardIdx can be:
-    // - number (single card)
-    // - number[] (multi-card move)
+    // cardIdx can be a single card index or an array of indices.
+    /** @param {string | null} [action] */
     playCard(playerIdx, cardIdx, action = null) {
         if (this.gameState !== 'playing') return { success: false, error: 'Игра не активна' };
         if (playerIdx !== this.currentPlayerIdx) return { success: false, error: 'Сейчас не ваш ход!' };
@@ -403,8 +401,10 @@ class KozelGame {
         this.penalties[0] += p0Penalty;
         this.penalties[1] += p1Penalty;
 
-        if (this.players[0]) this.players[0].score = -this.penalties[0];
-        if (this.players[1]) this.players[1].score = -this.penalties[1];
+        this.players.forEach((player, idx) => {
+            // JSON не различает 0 и -0, поэтому нулевой счёт сразу записываем как 0.
+            player.score = 0 - this.penalties[idx];
+        });
 
         const isEggs = this.roundPoints[0] === 60 && this.roundPoints[1] === 60;
         if (isEggs) {

@@ -2,9 +2,11 @@ services:
   - type: web
     name: raspisnoy-poker-online
     env: node
-    buildCommand: npm install
-    startCommand: node server.js
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm run db:migrate && npm start
     envVars:
+      - key: DATABASE_URL
+        sync: false
       - key: NODE_ENV
         value: production
       - key: PORT

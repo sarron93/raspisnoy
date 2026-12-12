@@ -1,0 +1,10 @@
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!prisma/
+!src/
+!games/
+!public/
+**/.env*
+**/node_modules/

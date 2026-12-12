@@ -28,23 +28,18 @@ const SEATS = {
 
 class OnlinePokerGame {
     constructor() {
-        this.socket = io();
+        this.transport = new RoomTransport(this);
         this.gameType = 'poker';
         this.roomId = null;
         this.playerIdx = null;
         this.gameState = null;
         this.myHand = [];
-        this.isProcessing = false;
 
         // 🐐 Козел: выбор нескольких карт за один ход (клиентская логика)
         this.kozelSelectedIdxs = [];
         this.kozelSuitLock = null; // только для атаки: масть для не-джокеров
         this.handSelectionKey = null;
         this.selectedPokerCardId = null;
-
-        this.membership = this.readMembership();
-        this.awaitingResume = Boolean(this.membership);
-        this.jokerChoiceSent = false;
 
         this.availableRooms = [];
         const gameSelect = document.getElementById('gameTypeSelect');
@@ -61,7 +56,6 @@ class OnlinePokerGame {
                     event.clientY < bounds.top || event.clientY > bounds.bottom) scores.close();
             };
         }
-        this.setupSocketListeners();
     }
 
     getSelectedGameType() {
@@ -69,103 +63,44 @@ class OnlinePokerGame {
         return select?.value || 'poker';
     }
 
-    setupSocketListeners() {
-        this.socket.on('connect', () => {
-            this.awaitingResume = Boolean(this.membership);
-            if (this.membership) this.socket.emit('resumeRoom', this.membership);
-            this.updateStatus('Подключено', 'success');
-            this.updateRoomAvailability();
-        });
-
-        // ✅ ОБРАБОТЧИК: Статистика сервера
-        this.socket.on('serverStats', (stats) => {
-            const playersEl = document.getElementById('statPlayers');
-            const roomsEl = document.getElementById('statRooms');
-
-            if (playersEl) {
-                playersEl.textContent = stats.totalPlayersConnected || 0;
-            }
-
-            if (roomsEl) {
-                roomsEl.textContent = stats.activeRooms || 0;
-            }
-        });
-
-        // ✅ ОБРАБОТЧИК: Список доступных комнат
-        this.socket.on('availableRooms', (rooms) => {
-            this.updateRoomsList(rooms);
-        });
-
-        setInterval(() => {
-            if (this.socket.connected && document.getElementById('menuScreen')?.classList.contains('active')) {
-                this.socket.emit('getAvailableRooms');
-            }
-        }, 5000);
-
-        this.socket.on('disconnect', () => {
-            this.isProcessing = false;
-            this.awaitingResume = Boolean(this.membership);
-            this.updateStatus('Восстанавливаем соединение…', 'warning');
-            this.updateRoomAvailability();
-        });
-
-        this.socket.on('connect_error', () => {
-            this.updateStatus('Не удалось подключиться. Повторяем попытку…', 'warning');
-        });
-
-        for (const event of ['roomCreated', 'roomJoined', 'roomResumed']) {
-            this.socket.on(event, ({ roomId, playerIdx, resumeToken, state }) => {
-                this.saveMembership({ roomId, resumeToken });
-                this.roomId = roomId;
-                this.playerIdx = playerIdx;
-                this.gameType = state.gameType;
-                this.awaitingResume = false;
-                this.jokerChoiceSent = false;
-                this.kozelSelectedIdxs = [];
-                this.kozelSuitLock = null;
-                document.getElementById('displayRoomId').textContent = roomId;
-                this.applyRoomState(state);
-            });
-        }
-
-        for (const event of ['playerJoined', 'playerLeft', 'roomUpdated', 'gameState']) {
-            this.socket.on(event, state => {
-                if (this.canUseRoom() && state.roomId === this.roomId) this.applyRoomState(state);
-            });
-        }
-
-        // Every start, bid and play is followed by a snapshot with this seat's hand.
-        this.socket.on('gameFinished', state => {
-            if (this.membership && state.roomId === this.roomId) this.applyRoomState(state);
-        });
-
-        this.socket.on('resumeFailed', ({ reason } = {}) => {
-            if (this.awaitingResume) this.resetRoom(reason || 'Место в комнате больше недоступно.');
-        });
-        this.socket.on('roomClosed', ({ reason }) => {
-            if (this.membership) this.resetRoom(reason);
-        });
-
-        this.socket.on('error', (error) => {
-            this.isProcessing = false;
-            this.jokerChoiceSent = false;
-
-            if (error.includes('Недопустимый ход')) {
-                alert('⚠️ ' + error + '\n\n📜 ПРАВИЛА РАСПИСНОГО ПОКЕРА:\n' +
-                    '1️⃣ Есть масть хода — ходи ею\n' +
-                    '2️⃣ Нет масти — бей козырем\n' +
-                    '3️⃣ Нет ничего — сбрасывай любую');
-            } else {
-                alert('⚠️ ' + error);
-            }
-            this.updateStatus(error, 'error');
-        });
-
-        this.socket.on('roundFinished', ({ roundNumber, totalRounds, playersScores, modeKey }) => {
-            if (this.canUseRoom()) this.showRoundFinishedNotification(roundNumber, totalRounds, playersScores, modeKey);
-        });
+    updateLobby({ stats, rooms }) {
+        document.getElementById('statPlayers').textContent = stats.totalPlayersConnected;
+        document.getElementById('statRooms').textContent = stats.activeRooms;
+        this.updateRoomsList(rooms);
+        const status = document.getElementById('connectionStatus');
+        if (!status.classList.contains('error')) this.updateStatus('Подключено', 'success');
     }
-    
+
+    updateSavedSeats(seats) {
+        const list = document.getElementById('savedSeats');
+        document.getElementById('savedSeatsPanel').hidden = !seats.length;
+        list.replaceChildren();
+        for (const seat of seats) {
+            const item = this.textElement('div', '', 'room-item');
+            const info = this.textElement('div', '', 'room-info');
+            const type = seat.gameType === 'kozel' ? 'Козёл' : 'Покер';
+            info.append(this.textElement('div', seat.playerName, 'seat-player'),
+                this.textElement('div', type + ' · Комната ' + seat.roomId, 'room-details'));
+            const resume = this.textElement('button', 'Продолжить', 'room-join-btn');
+            resume.type = 'button';
+            resume.setAttribute('aria-label', 'Продолжить игру за ' + seat.playerName + ' в комнате ' + seat.roomId);
+            resume.onclick = () => this.transport.resumeSeat(seat);
+            item.append(info, resume);
+            list.appendChild(item);
+        }
+    }
+
+    showActionError(error) {
+        if (error.includes('Недопустимый ход')) {
+            alert('⚠️ ' + error + '\n\n📜 ПРАВИЛА РАСПИСНОГО ПОКЕРА:\n' +
+                '1️⃣ Есть масть хода — ходи ею\n' +
+                '2️⃣ Нет масти — бей козырем\n' +
+                '3️⃣ Нет ничего — сбрасывай любую');
+        } else {
+            alert('⚠️ ' + error);
+        }
+    }
+
     getSortValue(card) {
         const value = card.value + SUITS_SORT_VALUE[card.suit];
         const trumpValue = card.suit === this.gameState.trumpSuit ? 1000 : 0;
@@ -191,7 +126,7 @@ class OnlinePokerGame {
     }
 
     // ✅ МЕТОД: Показ уведомления о завершении раунда
-    showRoundFinishedNotification(roundNumber, totalRounds, playersScores, modeKey) {
+    showRoundFinishedNotification({ roundNumber, totalRounds, playersScores, modeKey }, transitionAt) {
         // ✅ Создаём уведомление
         const notification = document.createElement('div');
         notification.className = 'round-finished-notification';
@@ -216,7 +151,7 @@ class OnlinePokerGame {
             scores.appendChild(row);
         });
 
-        const timer = this.textElement('span', '5');
+        const timer = document.createElement('span');
         timer.id = 'countdownTimer';
         const countdown = document.createElement('div');
         countdown.className = 'countdown';
@@ -228,52 +163,26 @@ class OnlinePokerGame {
         );
         document.body.appendChild(notification);
 
-        // ✅ Запускаем обратный отсчёт
-        let secondsLeft = 5;
-        const countdownInterval = setInterval(() => {
-            secondsLeft--;
-            timer.textContent = secondsLeft;
-
-            if (secondsLeft <= 0) {
-                clearInterval(countdownInterval);
+        const tick = () => {
+            const remaining = transitionAt - Date.now();
+            if (remaining <= 0) {
+                notification.remove();
+                return;
             }
-        }, 1000);
-
-        // ✅ Удаляем уведомление через 5 секунд
-        setTimeout(() => {
-            notification.remove();
-        }, 5000);
+            timer.textContent = Math.ceil(remaining / 1000);
+            this.roundTimer = setTimeout(tick, remaining % 1000 || 1000);
+        };
+        tick();
     }
 
-
-    readMembership() {
-        try {
-            const saved = JSON.parse(sessionStorage.getItem('raspisnoy.room'));
-            if (saved && typeof saved.roomId === 'string' && typeof saved.resumeToken === 'string') {
-                return { roomId: saved.roomId, resumeToken: saved.resumeToken };
-            }
-        } catch {
-            // The browser may disable tab storage.
-        }
-        return null;
-    }
-
-    saveMembership(membership) {
-        this.membership = membership;
-        try {
-            if (membership) sessionStorage.setItem('raspisnoy.room', JSON.stringify(membership));
-            else sessionStorage.removeItem('raspisnoy.room');
-        } catch {
-            // The in-memory credential still supports transport reconnects.
-        }
-    }
-
-    canUseRoom() {
-        return Boolean(this.membership && this.socket.connected && !this.awaitingResume);
+    clearRoundNotification() {
+        clearTimeout(this.roundTimer);
+        document.getElementById('roundFinishedNotification')?.remove();
     }
 
     canAct() {
-        return this.canUseRoom() && !this.gameState?.gamePaused && !this.isProcessing;
+        const { session, recovering } = this.transport;
+        return Boolean(session && !session.pending && !recovering && this.gameState && !this.gameState.gamePaused);
     }
 
     canPlay() {
@@ -283,7 +192,8 @@ class OnlinePokerGame {
 
     updateRoomAvailability() {
         let message = '';
-        if (this.membership && !this.canUseRoom()) {
+        const { session, recovering } = this.transport;
+        if (session && recovering) {
             message = 'Восстанавливаем соединение с комнатой…';
         } else if (this.gameState?.gamePaused) {
             message = 'Игра на паузе. Ждём возвращения игрока.';
@@ -291,102 +201,109 @@ class OnlinePokerGame {
         const notice = document.getElementById('roomConnectionNotice');
         notice.textContent = message;
         notice.hidden = !message;
-        document.getElementById('waitingScreen').inert = Boolean(message);
-        document.getElementById('gameScreen').inert = Boolean(message);
+        if (this.gameState?.gamePaused && !recovering) {
+            const menu = this.textElement('button', 'В меню', 'room-join-btn');
+            menu.type = 'button';
+            menu.onclick = () => {
+                if (this.gameState?.gamePaused) this.transport.returnToMenu('', true);
+            };
+            notice.append(menu);
+        }
+        const blocked = Boolean(message || session?.pending);
+        document.getElementById('menuScreen').inert = blocked;
+        document.getElementById('waitingScreen').inert = blocked;
+        document.getElementById('gameScreen').inert = blocked;
+        const joker = document.getElementById('jokerChoiceModal');
+        if (joker) joker.inert = blocked;
         if (message) {
             const scores = document.getElementById('scoreDialog');
             if (scores?.open) scores.close();
-            document.getElementById('jokerChoiceModal')?.remove();
+            joker?.remove();
         }
     }
 
     applyRoomState(state) {
         this.gameState = state;
-        if (Number.isInteger(state.playerIdx)) this.playerIdx = state.playerIdx;
-        if (Array.isArray(state.hand)) this.myHand = this.prepareCards(state.hand);
-        this.isProcessing = false;
+        this.gameType = state.gameType;
+        this.roomId = state.roomId;
+        this.playerIdx = state.playerIdx;
+        this.myHand = this.prepareCards(state.hand);
+        document.getElementById('displayRoomId').textContent = state.roomId;
         this.updateRoomAvailability();
+        this.clearRoundNotification();
 
         if (state.gameState === 'waiting') {
             this.showScreen('waitingScreen');
             this.updatePlayersList();
         } else if (state.gameState === 'finished') {
-            this.saveMembership(null);
             document.getElementById('jokerChoiceModal')?.remove();
-            document.getElementById('roundFinishedNotification')?.remove();
             this.showResults();
         } else {
             this.showScreen('gameScreen');
             this.updateGameDisplay();
+            if (state.roundFinished && state.transitionAt && !state.gamePaused) {
+                this.showRoundFinishedNotification(state.roundFinished, state.transitionAt);
+            }
             const modal = document.getElementById('jokerChoiceModal');
             if (state.waitingForJokerChoice && state.pendingJoker && !state.gamePaused) {
-                if (!modal && !this.jokerChoiceSent) {
+                if (!modal) {
                     const { card, isFirstCard } = state.pendingJoker;
                     this.showJokerChoiceModal(card, state.currentTrick + 1, isFirstCard);
                 }
             } else {
-                this.jokerChoiceSent = false;
                 modal?.remove();
             }
         }
     }
 
     resetRoom(reason) {
-        this.saveMembership(null);
         this.roomId = null;
         this.playerIdx = null;
         this.gameState = null;
         this.myHand = [];
-        this.isProcessing = false;
-        this.awaitingResume = false;
-        this.jokerChoiceSent = false;
         this.handSelectionKey = null;
         this.selectedPokerCardId = null;
         this._kozelPausedTrickKey = null;
         this.kozelSelectedIdxs = [];
+        this.kozelSuitLock = null;
         document.getElementById('jokerChoiceModal')?.remove();
-        document.getElementById('roundFinishedNotification')?.remove();
+        document.getElementById('playerHand').replaceChildren();
+        document.getElementById('controlArea').replaceChildren();
+        this.clearRoundNotification();
         this.updateRoomAvailability();
         this.showScreen('menuScreen');
-        this.updateStatus(reason, 'warning');
+        this.updateStatus(reason, reason ? 'error' : 'success');
     }
 
     createRoom(testMode = false) {
-        if (!this.socket.connected || this.membership || this.isProcessing) return;
         const playerName = document.getElementById('playerName').value.trim();
         if (!playerName) { alert('Введите ваше имя!'); return; }
-        this.gameType = this.getSelectedGameType();
-
-        this.isProcessing = true;
-        this.socket.emit('createRoom', {
-            playerName,
-            maxPlayers: this.gameType === 'kozel' ? 2 : 4,
-            testMode: testMode,  // ✅ Передаём флаг
-            gameType: this.gameType
-        });
+        const gameType = this.getSelectedGameType();
+        this.transport.enter(null, { playerName, maxPlayers: gameType === 'kozel' ? 2 : 4, testMode, gameType });
     }
 
-    joinRoom() {
-        if (!this.socket.connected || this.membership || this.isProcessing) return;
-        const playerName = document.getElementById('playerName').value.trim();
-        const roomId = document.getElementById('roomIdInput').value.trim().toUpperCase();
-        if (!playerName) { alert('Введите ваше имя!'); return; }
-        if (!roomId) { alert('Введите код комнаты!'); return; }
-        this.gameType = this.getSelectedGameType();
-        this.isProcessing = true;
-        this.socket.emit('joinRoom', { roomId, playerName, gameType: this.gameType });
+    joinRoom(roomId = document.getElementById('roomIdInput').value.trim().toUpperCase()) {
+        const playerName = document.getElementById('playerName');
+        if (!playerName.value.trim()) {
+            alert('Введите ваше имя!');
+            playerName.focus();
+            return;
+        }
+        if (!/^[A-Z0-9]{6}$/.test(roomId)) { alert('Введите шестизначный код комнаты!'); return; }
+        this.transport.enter(roomId, { playerName: playerName.value.trim(), gameType: this.getSelectedGameType() });
+    }
+
+    leaveRoom() {
+        if (this.gameState?.gameState === 'waiting') this.transport.command('leave');
     }
 
     startGame() {
-        if (!this.canAct() || this.playerIdx !== 0 || this.gameState?.gameState !== 'waiting') return;
-        this.isProcessing = true;
-        this.socket.emit('startGame', { roomId: this.roomId });
+        if (this.playerIdx === 0 && this.gameState?.gameState === 'waiting') this.transport.command('start');
     }
 
     makeBid(bid) {
-        if (!this.canAct() || this.gameState?.gameState !== 'bidding' || this.getCurrentPlayerIdx() !== this.playerIdx) return;
-        this.isProcessing = true;
-        this.socket.emit('makeBid', { roomId: this.roomId, bid });
+        if (this.gameState?.gameState !== 'bidding' || this.getCurrentPlayerIdx() !== this.playerIdx) return;
+        this.transport.command('bid', { bid });
     }
 
     playCard(cardIdx, action = null) {
@@ -405,14 +322,7 @@ class OnlinePokerGame {
             return;
         }
 
-        // ✅ БЛОКИРУЕМ интерфейс СРАЗУ, до отправки
-        this.isProcessing = true;
-
-        this.socket.emit('playCard', {
-            roomId: this.roomId,
-            cardIdx: isKozel ? cardIdxs : cardIdxs[0],
-            action: action
-        });
+        this.transport.command('play', { cardIdx: isKozel ? cardIdxs : cardIdxs[0], action });
     }
 
     showScreen(screenId) {
@@ -531,7 +441,7 @@ class OnlinePokerGame {
                     return;
                 }
 
-                this.socket.emit('setRoomModes', { roomId: this.roomId, modeKeys });
+                this.transport.command('settings', { modeKeys });
             });
             container.dataset.bound = '1';
         }
@@ -829,11 +739,7 @@ class OnlinePokerGame {
 
     submitKozelCombo(comboType) {
         if (!this.canPlay() || this.gameState.gameType !== 'kozel') return;
-        this.isProcessing = true;
-        this.socket.emit('playCombo', {
-            roomId: this.roomId,
-            comboType,
-        });
+        this.transport.command('combo', { comboType });
     }
 
     submitKozelAttack() {
@@ -1112,8 +1018,7 @@ class OnlinePokerGame {
                 area.appendChild(this.createKozelRoundSummary(this.gameState.roundSummary));
                 button('Следующий кон', () => {
                     if (!this.canAct() || this.gameState?.gameState !== 'roundEnd') return;
-                    this.isProcessing = true;
-                    this.socket.emit('kozelContinue', { roomId: this.roomId });
+                    this.transport.command('continue');
                 });
                 return;
             }
@@ -1302,9 +1207,8 @@ class OnlinePokerGame {
     }
 
     sendJokerChoice(choice, suit = null, cardType = null) {
-        if (!this.canAct() || this.jokerChoiceSent || !this.gameState?.waitingForJokerChoice || !this.gameState.pendingJoker) return;
-        this.jokerChoiceSent = true;
-        this.socket.emit('jokerChoice', { roomId: this.roomId, choice, suit, cardType });
+        if (!this.gameState?.waitingForJokerChoice || !this.gameState.pendingJoker) return;
+        this.transport.command('joker', { choice, suit, cardType });
     }
 
     // ✅ МЕТОД: Обновление списка доступных комнат
@@ -1333,26 +1237,12 @@ class OnlinePokerGame {
             const join = this.textElement('button', room.hasSpace ? 'Войти' : 'Мест нет', 'room-join-btn');
             join.type = 'button';
             join.disabled = !room.hasSpace;
-            join.onclick = () => this.quickJoinRoom(room.roomId);
+            join.onclick = () => this.joinRoom(room.roomId);
             item.append(info, join);
             container.appendChild(item);
         }
     }
-
-    quickJoinRoom(roomId) {
-        if (!this.socket.connected || this.membership || this.isProcessing) return;
-        const playerName = document.getElementById('playerName').value.trim();
-        if (!playerName) {
-            alert('⚠️ Введите ваше имя перед входом в комнату!');
-            document.getElementById('playerName').focus();
-            return;
-        }
-
-        console.log('🚪 Быстрый вход в комнату:', roomId);
-        this.gameType = this.getSelectedGameType();
-        this.isProcessing = true;
-        this.socket.emit('joinRoom', { roomId, playerName, gameType: this.gameType });
-    }
 }
 
 const game = new OnlinePokerGame();
+document.addEventListener('DOMContentLoaded', () => game.transport.start());

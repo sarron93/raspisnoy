@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const TestElement = require('./helpers/element');
-const source = ['card-face.js', 'game.js'].map(file =>
+const source = ['card-face.js', 'transport.js', 'game.js'].map(file =>
     fs.readFileSync(path.join(__dirname, '../public', file), 'utf8')).join('\n');
 const playerName = '& "Лев"';
 
@@ -25,14 +25,14 @@ function setup(gameType) {
     const elements = Object.fromEntries(ids.map(id => [id, new Element()]));
     const document = {
         body: new Element(),
+        addEventListener() {},
         createElement: () => new Element(),
         getElementById: id => elements[id],
         querySelectorAll: () => [elements.resultsScreen],
     };
-    const socket = { on() {}, emit() {}, io: { on() {} } };
     const timeouts = [];
     const game = vm.runInNewContext(source + '\ngame', {
-        document, io: () => socket, setInterval() {},
+        document, clearTimeout() {},
         setTimeout: callback => timeouts.push(callback), console: { log() {} },
     });
     game.playerIdx = 0;
@@ -73,7 +73,7 @@ for (const gameType of ['poker', 'kozel']) {
 
 test('poker round notification pairs the literal player name with the bid result', () => {
     const { game, document } = setup('poker');
-    game.showRoundFinishedNotification(3, 5, game.gameState.players);
+    game.showRoundFinishedNotification({ roundNumber: 3, totalRounds: 5, playersScores: game.gameState.players }, Date.now() + 5000);
     const [row] = document.body.byClass('player-score');
     assert.equal(row.byClass('player-name')[0].textContent, playerName);
     assert.match(row.byClass('player-result')[0].textContent, /1\/1\s*✅/);
@@ -94,7 +94,9 @@ test('Kozel round summary shows both names and the updated penalties', () => {
 
 test('Khapki round summary shows points for tricks instead of comparing an automatic bid', () => {
     const { game, document } = setup('poker');
-    game.showRoundFinishedNotification(1, 2, [{ name: playerName, tricks: 3, bid: 0, points: 60 }], 'KHAPKI');
+    game.showRoundFinishedNotification({
+        roundNumber: 1, totalRounds: 2, playersScores: [{ name: playerName, tricks: 3, bid: 0, points: 60 }], modeKey: 'KHAPKI',
+    }, Date.now() + 5000);
     const result = document.body.byClass('player-result')[0].textContent;
     assert.match(result, /\+60/);
     assert.doesNotMatch(result, /❌/);

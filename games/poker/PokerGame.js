@@ -31,7 +31,6 @@ class OnlineGame {
         this.deck = null;
         this.testMode = false;
         this.selectedModeKeys = [...MODE_KEYS];
-        this.campaignModes = this.selectedModeKeys.map(key => GameMode[key]);
         this.resetTrick();
     }
 
@@ -44,22 +43,15 @@ class OnlineGame {
         this.jokerPlayerIdx = null;
     }
 
-    addPlayer(socketId, name) {
+    addPlayer(playerId, name) {
         if (this.gameState !== 'waiting') return { success: false, error: 'Игра уже началась' };
         if (this.players.length >= this.maxPlayers) return { success: false, error: 'Комната заполнена' };
-        this.players.push({ socketId, name, hand: [], score: 0, bid: -1, tricks: 0, hasBid: false, isConnected: true });
+        this.players.push({ playerId, name, hand: [], score: 0, bid: -1, tricks: 0, hasBid: false });
         return { success: true, playerIdx: this.players.length - 1 };
     }
 
-    removePlayer(socketId) {
-        const player = this.players.find(p => p.socketId === socketId);
-        if (!player) return false;
-        player.isConnected = false;
-        return this.players.every(p => !p.isConnected);
-    }
-
     getCurrentMode() {
-        return this.campaignModes[this.currentModeIdx];
+        return GameMode[this.selectedModeKeys[this.currentModeIdx]];
     }
 
     getAvailableModes() {
@@ -71,7 +63,6 @@ class OnlineGame {
         const keys = Array.isArray(modeKeys) ? modeKeys.filter(key => MODE_KEYS.includes(key)) : [];
         if (!keys.length) return { success: false, error: 'Выберите хотя бы один режим' };
         this.selectedModeKeys = [...new Set(keys)];
-        this.campaignModes = this.selectedModeKeys.map(key => GameMode[key]);
         return { success: true };
     }
 
@@ -319,7 +310,7 @@ class OnlineGame {
 
         this.modeRoundCount++;
         if (this.modeRoundCount >= this.actualRounds) {
-            if (this.currentModeIdx === this.campaignModes.length - 1) {
+            if (this.currentModeIdx === this.selectedModeKeys.length - 1) {
                 this.gameState = 'finished';
                 return { success: true, gameState: this.getGameState(), finished: true };
             }
@@ -352,10 +343,10 @@ class OnlineGame {
             cardsPerRound: this.cardsPerRound,
             trumpSuit: this.trumpSuit,
             mode: this.getCurrentMode().name,
-            roundNumber: this.modeRoundCount + 1,
+            roundNumber: this.gameState === 'finished' ? this.actualRounds : this.modeRoundCount + 1,
             maxRounds: this.actualRounds,
             modeIdx: this.currentModeIdx + 1,
-            totalModes: this.campaignModes.length,
+            totalModes: this.selectedModeKeys.length,
             cardsOnTable: this.cardsPlayedThisTrick.map(({ playerIdx, card }) => ({ playerIdx, card: card.toJSON() })),
             leadSuit: this.leadSuit,
             currentTrick: this.currentTrick,
