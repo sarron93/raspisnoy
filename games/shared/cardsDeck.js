@@ -46,7 +46,7 @@ class Deck {
     }
 
     shuffle() {
-        // Two passes shuffle (keeps behavior consistent with server.js)
+        // Both games use the same two-pass shuffle.
         for (let pass = 0; pass < 2; pass++) {
             for (let i = this.cards.length - 1; i > 0; i--) {
                 const j = Math.floor(Math.random() * (i + 1));

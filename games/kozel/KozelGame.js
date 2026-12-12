@@ -28,6 +28,7 @@ class KozelGame {
         this.maxPlayers = 2;
 
         this.players = [];
+        this.roundNumber = 0;
         this.gameState = 'waiting';
 
         this.dealerIdx = 0;
@@ -60,6 +61,7 @@ class KozelGame {
     }
 
     addPlayer(socketId, name) {
+        if (this.gameState !== 'waiting') return { success: false, error: 'Игра уже началась' };
         if (this.players.length >= 2) return { success: false, error: 'В Козле только 2 игрока' };
 
         this.players.push({
@@ -77,6 +79,7 @@ class KozelGame {
     }
 
     startGame() {
+        if (this.gameState !== 'waiting') return { success: false, error: 'Игра уже началась' };
         if (this.players.length !== 2) return { success: false, error: 'Для Козла нужно ровно 2 игрока' };
 
         this.penalties = [0, 0];
@@ -90,6 +93,7 @@ class KozelGame {
     }
 
     startRound() {
+        this.roundNumber++;
         this.deck = new Deck();
 
         this.tableAttack = [];
@@ -164,11 +168,12 @@ class KozelGame {
 
         const cardIdxs = Array.isArray(cardIdx) ? cardIdx : [cardIdx];
         if (cardIdxs.length === 0) return { success: false, error: 'Нужно выбрать карту' };
-        if (cardIdxs.some((i) => i < 0 || i >= player.hand.length)) return { success: false, error: 'Неверные карты' };
-
-        // Удаляем выбранные карты из руки (по убыванию индексов)
+        const selected = new Set(cardIdxs);
+        if (selected.size !== cardIdxs.length || cardIdxs.some(i => !Number.isInteger(i) || i < 0 || i >= player.hand.length)) {
+            return { success: false, error: 'Неверные карты' };
+        }
         const sortedIdxs = [...cardIdxs].sort((a, b) => b - a);
-        const pickedCards = sortedIdxs.map((i) => player.hand.splice(i, 1)[0]);
+        const pickedCards = sortedIdxs.map(i => player.hand[i]);
 
         // --- АТАКА ---
         if (this.tableAttack.length === 0) {
@@ -178,13 +183,10 @@ class KozelGame {
             const allSameSuit = nonJokerCards.every((c) => c.suit === attackSuit);
 
             if (!allSameSuit) {
-                // Возвращаем карты обратно
-                sortedIdxs.forEach((i, idx) => {
-                    player.hand.splice(i, 0, pickedCards[idx]);
-                });
                 return { success: false, error: 'В Козле ходить надо картами одной масти' };
             }
 
+            player.hand = player.hand.filter((_, idx) => !selected.has(idx));
             this.kozelAttackSuit = attackSuit;
             this.lastTrick = null; // новая атака — скрываем предыдущую взятку
             this.tableAttack = pickedCards.map((card) => ({ playerIdx, card }));
@@ -198,35 +200,25 @@ class KozelGame {
         // В этой версии защитник делает ход одним сообщением:
         // выбирает ровно столько карт, сколько атаковали.
         if (this.tableDefense.length !== 0) {
-            // Возвращаем карты обратно
-            sortedIdxs.forEach((i, idx) => {
-                player.hand.splice(i, 0, pickedCards[idx]);
-            });
             return { success: false, error: 'Защита уже сделана' };
         }
 
         if (pickedCards.length !== this.tableAttack.length) {
-            // Возвращаем карты обратно
-            sortedIdxs.forEach((i, idx) => {
-                player.hand.splice(i, 0, pickedCards[idx]);
-            });
             return { success: false, error: 'Нужно отбить ровно столько карт, сколько атаковали' };
         }
 
         const attackerIdx = this.tableAttack[0]?.playerIdx ?? ((playerIdx + 1) % 2);
         const defenseCards = pickedCards;
         const actionNorm = action || 'discard';
+        if (!['beat', 'discard'].includes(actionNorm)) return { success: false, error: 'Неверное действие защиты' };
 
         const beatPossible = actionNorm === 'beat' ? this.canBeatAll(this.tableAttack, defenseCards) : false;
 
         if (actionNorm === 'beat' && !beatPossible) {
-            // Возвращаем карты обратно
-            sortedIdxs.forEach((i, idx) => {
-                player.hand.splice(i, 0, pickedCards[idx]);
-            });
             return { success: false, error: 'Отбить выбранными картами нельзя' };
         }
 
+        player.hand = player.hand.filter((_, idx) => !selected.has(idx));
         this.tableDefense = defenseCards.map((card) => ({ playerIdx, card }));
 
         const isDefenseBeat = beatPossible && actionNorm === 'beat';
@@ -260,9 +252,16 @@ class KozelGame {
         return total >= 41;
     }
 
+    comboBlocked(playerIdx) {
+        if (this.gameState !== 'playing' || this.tableAttack.length || playerIdx === this.currentPlayerIdx) return false;
+        if (!this.hasHammer(playerIdx) && !this.hasMoscow(playerIdx)) return false;
+        return this.hasHammer(this.currentPlayerIdx) || this.hasMoscow(this.currentPlayerIdx);
+    }
+
     // Играть комбинацию (молотка или москва) — можно вне очереди
     playCombo(playerIdx, comboType) {
         if (this.gameState !== 'playing') return { success: false, error: 'Игра не активна' };
+        if (!['hammer', 'moscow'].includes(comboType)) return { success: false, error: 'Неизвестная комбинация' };
         const player = this.players[playerIdx];
         if (!player) return { success: false, error: 'Игрок не найден' };
 
@@ -275,11 +274,8 @@ class KozelGame {
         const opponentIdx = (playerIdx + 1) % 2;
 
         // Если стол пустой и сейчас не мой ход — проверяем приоритет
-        if (this.tableAttack.length === 0 && playerIdx !== this.currentPlayerIdx) {
-            const opponentHasCombo = this.hasHammer(opponentIdx) || this.hasMoscow(opponentIdx);
-            if (opponentHasCombo) {
-                return { success: false, error: 'У соперника приоритет: его ход и у него тоже есть комбинация' };
-            }
+        if (this.comboBlocked(playerIdx)) {
+            return { success: false, error: 'У соперника приоритет: его ход и у него тоже есть комбинация' };
         }
 
         // Возвращаем все карты со стола владельцам
@@ -475,7 +471,7 @@ class KozelGame {
             cardsPerRound: 4,
             trumpSuit: this.trumpSuit,
             mode: '🐐 Козел 1×1',
-            roundNumber: 1,
+            roundNumber: this.roundNumber,
             maxRounds: 1,
             modeIdx: 1,
             totalModes: 1,
@@ -510,15 +506,12 @@ class KozelGame {
                 deckCount: this.deck?.cards?.length || 0,
             },
             roundSummary: this.roundSummary || null,
-            playerCombos: this.players.map((_, idx) => ({
-                hammer: this.hasHammer(idx),
-                moscow: this.hasMoscow(idx),
-            })),
         };
     }
 
     getGameStateWithHand(playerIdx) {
         const state = this.getGameState();
+        state.comboBlocked = this.comboBlocked(playerIdx);
         state.hand = this.players[playerIdx]?.hand?.map((c) => c.toJSON()) || [];
         return state;
     }

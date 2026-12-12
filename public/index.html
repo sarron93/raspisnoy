@@ -1,146 +1,137 @@
 <!doctype html>
 <html lang="ru">
   <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>🎰 Расписной Покер Онлайн</title>
-    <link rel="stylesheet" href="style.css" />
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>Расписной покер онлайн</title>
+    <link rel="stylesheet" href="style.css">
   </head>
   <body>
     <div class="app">
-      <!-- ===== СТАРТОВЫЙ ЭКРАН ===== -->
-      <div id="menuScreen" class="screen active">
-        <div class="menu-wrapper">
-          <h1 class="title">🎰 РАСПИСНОЙ ПОКЕР</h1>
-          <p class="subtitle">🏆 Кампания • 5 режимов • 36 карт • 6♠ = Джокер</p>
+      <div id="roomConnectionNotice" class="room-connection-notice status warning" role="status" hidden></div>
 
-            <!-- ✅ СТАТИСТИКА СЕРВЕРА -->
-            <div class="server-stats" id="serverStats">
-                <div class="stat-item">
-                    <span class="stat-icon">👥</span>
-                    <span class="stat-value" id="statPlayers">0</span>
-                    <span class="stat-label">игроков онлайн</span>
-                </div>
-                <div class="stat-item">
-                    <span class="stat-icon">🏠</span>
-                    <span class="stat-value" id="statRooms">0</span>
-                    <span class="stat-label">активных комнат</span>
-                </div>
-            </div>
-
-            <!-- ✅ СПИСОК ДОСТУПНЫХ КОМНАТ -->
-            <div class="rooms-list-container" id="roomsListContainer">
-                <h3 class="rooms-title">🏠 Доступные комнаты</h3>
-                <div class="rooms-list" id="roomsList">
-                    <div class="rooms-loading">🔄 Загрузка списка комнат...</div>
-                </div>
-            </div>
-
-            <div class="menu-divider">
-                <span>или</span>
-            </div>
-
-          <div class="menu-panel">
-            <div class="input-group">
-              <label for="playerName">👤 Ваше имя</label>
-              <input type="text" id="playerName" placeholder="Введите имя" maxlength="20" />
-            </div>
-            <div class="input-group">
-              <label for="gameTypeSelect">🕹️ Игра</label>
-              <select id="gameTypeSelect">
-                <option value="poker">🎰 Расписной покер</option>
-                <option value="kozel">🐐 Козел 1×1</option>
-              </select>
-            </div>
-
-            <div class="button-group">
-              <button class="btn btn-primary" onclick="game.createRoom()">
-                🏠 Создать комнату
-              </button>
-
+      <main id="menuScreen" class="screen active">
+        <div class="foyer menu-wrapper">
+          <div class="foyer-head">
+            <span class="brand-mark" aria-hidden="true">♠</span>
+            <h1>Расписной покер</h1>
+            <p class="subtitle">Кампания в пяти режимах и Козёл один на один</p>
+          </div>
+          <div class="server-stats" id="serverStats">
+            <span><i class="dot" aria-hidden="true"></i> <b id="statPlayers">0</b> игроков онлайн</span>
+            <span><b id="statRooms">0</b> активных комнат</span>
+          </div>
+          <div class="lobby-grid">
+            <section class="lobby-panel menu-panel" aria-labelledby="entryTitle">
+              <h2 id="entryTitle">За стол</h2>
+              <div class="input-group">
+                <label for="playerName">Ваше имя</label>
+                <input type="text" id="playerName" placeholder="Введите имя" autocomplete="nickname" maxlength="20">
+              </div>
+              <div class="input-group">
+                <label for="gameTypeSelect">Игра</label>
+                <select id="gameTypeSelect">
+                  <option value="poker">Расписной покер</option>
+                  <option value="kozel">Козёл 1×1</option>
+                </select>
+              </div>
+              <button type="button" class="btn btn-primary" onclick="game.createRoom()">Создать комнату</button>
               <div class="join-room">
-                <input type="text" id="roomIdInput" placeholder="Код комнаты" maxlength="6" />
-                <button class="btn btn-secondary" onclick="game.joinRoom()">🚪 Войти</button>
+                <label for="roomIdInput">Войти по коду</label>
+                <input type="text" id="roomIdInput" placeholder="Код комнаты" maxlength="6" autocapitalize="characters" spellcheck="false">
+                <button type="button" class="btn btn-secondary" onclick="game.joinRoom()">Войти</button>
               </div>
-            </div>
+            </section>
+            <section class="lobby-panel rooms-list-container" id="roomsListContainer" aria-labelledby="roomsTitle">
+              <h2 id="roomsTitle">Доступные комнаты</h2>
+              <div class="rooms-list" id="roomsList"><div class="rooms-loading">Загружаем комнаты…</div></div>
+            </section>
+          </div>
+          <div id="connectionStatus" class="status" role="status"></div>
+        </div>
+      </main>
 
-            <div id="connectionStatus" class="status"></div>
+      <main id="waitingScreen" class="screen">
+        <div class="foyer waiting-wrapper">
+          <div class="foyer-head">
+            <span class="brand-mark" aria-hidden="true">♠</span>
+            <h1>Комната <span id="displayRoomId"></span></h1>
+          </div>
+          <div class="lobby-grid">
+            <section class="lobby-panel" id="roomSettings" aria-labelledby="settingsTitle">
+              <h2 id="settingsTitle">Режимы игры</h2>
+              <div id="modeCheckboxes" class="mode-checkboxes">Загрузка…</div>
+              <p id="modeHelp" class="mode-help"></p>
+            </section>
+            <section class="lobby-panel players-list" id="playersList" aria-label="Игроки"></section>
+          </div>
+          <div class="waiting-actions">
+            <button type="button" id="startBtn" class="btn btn-primary hidden" onclick="game.startGame()">Начать игру</button>
+            <p class="waiting-text">Ожидание игроков…</p>
           </div>
         </div>
-      </div>
+      </main>
 
-      <!-- ===== ЭКРАН ОЖИДАНИЯ ===== -->
-      <div id="waitingScreen" class="screen">
-        <div class="waiting-wrapper">
-          <h2 class="room-title">🏠 Комната: <span id="displayRoomId"></span></h2>
-
-          <div class="players-list" id="roomSettings">
-            <h3>🎮 Настройки комнаты</h3>
-            <div>
-              <h1>Режимы</h1>
-              <div
-                id="modeCheckboxes"
-                class="mode-checkboxes"
-              >
-                <div style="opacity: 0.75;">Загрузка...</div>
-              </div>
-              <div id="modeHelp" class="mode-help"></div>
-            </div>
-          </div>
-
-          <div class="players-list" id="playersList"></div>
-
-          <button id="startBtn" class="btn btn-primary hidden" onclick="game.startGame()">
-            🚀 Начать игру
-          </button>
-
-          <p class="waiting-text">⏳ Ожидание игроков...</p>
-        </div>
-      </div>
-
-      <!-- ===== ИГРОВОЙ ЭКРАН ===== -->
       <div id="gameScreen" class="screen">
-        <!-- ОСНОВНОЙ КОНТЕНТ -->
-        <main class="game-main">
-          <!-- ИГРОВОЕ ПОЛЕ (СТОЛ + ИГРОКИ) -->
-          <section class="table-section">
-            <div class="table-wrapper">
-              <!-- ИГРОКИ ВОКРУГ СТОЛА -->
-              <div class="players-container" id="playersArea"></div>
-
-              <!-- СТОЛ -->
-              <div class="table-area">
-                <div class="game-header">
-                  <div class="header-blocks">
-                    <div class="header-stats">
-                      <div class="progress-bar" id="progressBar"></div>
-                      <div class="mode-bar" id="modeBar"></div>
-                      <div class="turn-bar" id="turnBar"></div>
-                    </div>
-                    <div class="info-bar" id="infoBar"></div>
-                  </div>
-                </div>
-                <div class="cards-on-table" id="cardsOnTable"></div>
-                <div class="control-content" id="controlArea"></div>
-              </div>
+        <header class="mast">
+          <div class="mast-inner">
+            <div class="brand"><span class="brand-mark" aria-hidden="true">♠</span><span id="gameBrand">Расписной покер</span></div>
+            <div class="connection">
+              <span class="room">Комната <b id="gameRoomCode"></b></span>
+              <span class="online"><i class="dot" aria-hidden="true"></i><span id="gamePlayerCount"></span></span>
+              <button type="button" class="compact-scores" id="openScores" aria-haspopup="dialog">
+                <span class="score-icon" aria-hidden="true"></span>Счёт
+              </button>
             </div>
+          </div>
+        </header>
+        <main class="game-main game-layout">
+          <section class="game" aria-label="Игровой стол">
+            <div class="match-head">
+              <div class="section-title"><h1 id="modeBar"></h1><span class="round" id="progressBar"></span></div>
+              <div class="table-state"><span id="infoBar"></span><span class="mobile-trump" id="mobileTrump"></span></div>
+            </div>
+            <div class="arena">
+              <div class="felt" aria-hidden="true"><div class="rose">✧</div></div>
+              <div id="playersArea"></div>
+              <div class="trick" id="cardsOnTable" aria-label="Карты на столе"></div>
+            </div>
+            <section class="hand-section" aria-labelledby="handTitle">
+              <div class="hand-head">
+                <div class="hand-heading"><h2 id="handTitle">Ваша рука</h2><span class="card-count" id="handCount"></span></div>
+                <span class="hand-status" aria-live="polite"><i class="dot" aria-hidden="true"></i><span id="turnBar"></span></span>
+              </div>
+              <div class="hand-body">
+                <div class="hand" id="playerHand" role="group" aria-labelledby="handTitle"></div>
+                <div class="move" id="controlArea"></div>
+              </div>
+            </section>
           </section>
+          <aside class="side" aria-label="Информация о партии">
+            <section class="scores"><h2>Счёт партии</h2><div class="score-data" id="scoreboard"></div></section>
+            <section class="trump-panel"><h2>Козырь раунда</h2><div class="trump-suit" id="trumpLabel"></div><div class="deck-art" id="trumpArt" aria-hidden="true"></div></section>
+          </aside>
         </main>
+        <dialog id="scoreDialog" aria-labelledby="scoreDialogTitle">
+          <div class="dialog-head">
+            <h2 id="scoreDialogTitle">Счёт партии</h2>
+            <button id="closeScores" type="button" aria-label="Закрыть счёт">×</button>
+          </div>
+          <div class="score-data" id="mobileScoreboard"></div>
+        </dialog>
       </div>
 
-      <!-- ===== ЭКРАН РЕЗУЛЬТАТОВ ===== -->
-      <div id="resultsScreen" class="screen">
-        <div class="results-wrapper">
-          <h1 class="title">🏆 КАМПАНИЯ ЗАВЕРШЕНА</h1>
-
-          <div class="leaderboard" id="leaderboard"></div>
-
-          <button class="btn btn-primary" onclick="location.reload()">🔄 Новая игра</button>
+      <main id="resultsScreen" class="screen">
+        <div class="foyer results-wrapper">
+          <div class="foyer-head"><span class="brand-mark" aria-hidden="true">♠</span><h1 id="resultsTitle">Кампания завершена</h1></div>
+          <div class="lobby-panel leaderboard" id="leaderboard"></div>
+          <button type="button" class="btn btn-primary" onclick="location.reload()">Новая игра</button>
         </div>
-      </div>
+      </main>
     </div>
-
     <script src="/socket.io/socket.io.js"></script>
+    <script src="card-face.js"></script>
     <script src="game.js"></script>
   </body>
 </html>

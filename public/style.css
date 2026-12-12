@@ -1,17 +1,11 @@
-/* ════════════════════════════════════════════════════════
-   🎰 RASPISNOY POKER - MODULAR CSS
-   ════════════════════════════════════════════════════════ */
-
-/* 📚 IMPORTS */
 @import 'css/variables.css';
 @import 'css/typography.css';
-@import 'css/layout.css';
 @import 'css/header.css';
+@import 'css/layout.css';
 @import 'css/table.css';
 @import 'css/players.css';
 @import 'css/cards.css';
 @import 'css/controls.css';
 @import 'css/ui.css';
-@import 'css/animations.css';
 @import 'css/responsive.css';
-
+@import 'css/animations.css';

@@ -1,11 +1,13 @@
 const SUITS = ['♠', '♥', '♦', '♣'];
 
-const SUITS_VIEW_MAP = {
-  '♠': '♠️',
-  '♥': '♥️',
-  '♦': '♦️',
-  '♣': '♣️',
-};
+const SUIT_NAMES = { '♠': 'Пики', '♥': 'Червы', '♦': 'Бубны', '♣': 'Трефы' };
+
+function countLabel(count, one, few, many) {
+    const units = count % 10;
+    const teens = count % 100 >= 11 && count % 100 <= 14;
+    const word = !teens && units === 1 ? one : !teens && units >= 2 && units <= 4 ? few : many;
+    return count + ' ' + word;
+}
 
 const SUITS_SORT_VALUE = {
   '♠': 300,
@@ -18,12 +20,12 @@ const SUITS_SORT_VALUE = {
 const KOZEL_RANK_ORDER = { '6': 0, '7': 1, '8': 2, '9': 3, 'J': 4, 'Q': 5, 'K': 6, '10': 7, 'A': 8 };
 
 
-const PLAYERS_POSITIONS = {
-    2: [0,3],
-    3: [0,2,4],
-    4: [0,1,3,5],
-    5: [0,1,2,4,5]
-}
+const SEATS = {
+    2: ['south', 'north'],
+    3: ['south', 'west', 'east'],
+    4: ['south', 'west', 'north', 'east'],
+};
+
 class OnlinePokerGame {
     constructor() {
         this.socket = io();
@@ -33,21 +35,32 @@ class OnlinePokerGame {
         this.gameState = null;
         this.myHand = [];
         this.isProcessing = false;
-        this.availableModes = [];
-        this._lastSentModeKeys = null;
 
         // 🐐 Козел: выбор нескольких карт за один ход (клиентская логика)
         this.kozelSelectedIdxs = [];
         this.kozelSuitLock = null; // только для атаки: масть для не-джокеров
-        this._kozelSelectionKey = null; // чтобы сбрасывать выделение при смене фазы/хода
+        this.handSelectionKey = null;
+        this.selectedPokerCardId = null;
 
-        // ✅ РЕКОННЕКТ ЛОГИКА
-        this.reconnectAttempts = 0;
-        this.maxReconnectAttempts = 5;
-        this.reconnectDelay = 1000; // 1 секунда
-        this.isReconnecting = false;
-        this.wasInGame = false;
+        this.membership = this.readMembership();
+        this.awaitingResume = Boolean(this.membership);
+        this.jokerChoiceSent = false;
 
+        this.availableRooms = [];
+        const gameSelect = document.getElementById('gameTypeSelect');
+        if (gameSelect) gameSelect.onchange = () => this.updateRoomsList(this.availableRooms);
+
+        const scores = document.getElementById('scoreDialog');
+        if (scores) {
+            document.getElementById('openScores').onclick = () => scores.showModal();
+            document.getElementById('closeScores').onclick = () => scores.close();
+            scores.onclick = event => {
+                if (event.target !== scores) return;
+                const bounds = scores.getBoundingClientRect();
+                if (event.clientX < bounds.left || event.clientX > bounds.right ||
+                    event.clientY < bounds.top || event.clientY > bounds.bottom) scores.close();
+            };
+        }
         this.setupSocketListeners();
     }
 
@@ -58,22 +71,14 @@ class OnlinePokerGame {
 
     setupSocketListeners() {
         this.socket.on('connect', () => {
-            console.log('✅ Подключено к серверу');
-            this.updateStatus('✅ Подключено', 'success');
-
-            // ✅ Если были в игре и переподключились — пробуем восстановить
-            if (this.isReconnecting && this.wasInGame && this.roomId && this.playerIdx !== null) {
-                console.log('🔄 Восстановление соединения, запрашиваем состояние...');
-                this.reconnectAttempts = 0;
-                this.isReconnecting = false;
-                this.requestGameState();
-            }
+            this.awaitingResume = Boolean(this.membership);
+            if (this.membership) this.socket.emit('resumeRoom', this.membership);
+            this.updateStatus('Подключено', 'success');
+            this.updateRoomAvailability();
         });
 
         // ✅ ОБРАБОТЧИК: Статистика сервера
         this.socket.on('serverStats', (stats) => {
-            console.log('📊 Статистика сервера:', stats);
-
             const playersEl = document.getElementById('statPlayers');
             const roomsEl = document.getElementById('statRooms');
 
@@ -88,237 +93,62 @@ class OnlinePokerGame {
 
         // ✅ ОБРАБОТЧИК: Список доступных комнат
         this.socket.on('availableRooms', (rooms) => {
-            console.log('🏠 Доступные комнаты:', rooms);
             this.updateRoomsList(rooms);
         });
 
-        // ✅ Запрашиваем статистику и список комнат при подключении
-        this.socket.emit('getServerStats');
-        this.socket.emit('getAvailableRooms');
-
-        // ✅ Обновляем список комнат каждые 5 секунд
         setInterval(() => {
-            if (document.getElementById('menuScreen')?.classList.contains('active')) {
+            if (this.socket.connected && document.getElementById('menuScreen')?.classList.contains('active')) {
                 this.socket.emit('getAvailableRooms');
             }
         }, 5000);
 
-
-        this.socket.on('disconnect', (reason) => {
-            console.log('❌ Отключено от сервера:', reason);
-            this.wasInGame = this.gameState && this.gameState.gameState === 'playing';
-            this.updateStatus('❌ Отключено', 'error');
-
-            // ✅ Пытаемся переподключиться если были в игре
-            if (this.wasInGame) {
-                this.attemptReconnect();
-            }
+        this.socket.on('disconnect', () => {
+            this.isProcessing = false;
+            this.awaitingResume = Boolean(this.membership);
+            this.updateStatus('Восстанавливаем соединение…', 'warning');
+            this.updateRoomAvailability();
         });
 
-        this.socket.on('connect_error', (error) => {
-            console.error('⚠️ Ошибка подключения:', error.message);
-            this.updateStatus('⚠️ Ошибка подключения', 'error');
+        this.socket.on('connect_error', () => {
+            this.updateStatus('Не удалось подключиться. Повторяем попытку…', 'warning');
         });
 
-        this.socket.on('reconnect_attempt', (attemptNumber) => {
-            console.log(`🔄 Попытка переподключения ${attemptNumber}/${this.maxReconnectAttempts}`);
-            this.updateStatus(`🔄 Переподключение... (${attemptNumber}/${this.maxReconnectAttempts})`, 'warning');
+        for (const event of ['roomCreated', 'roomJoined', 'roomResumed']) {
+            this.socket.on(event, ({ roomId, playerIdx, resumeToken, state }) => {
+                this.saveMembership({ roomId, resumeToken });
+                this.roomId = roomId;
+                this.playerIdx = playerIdx;
+                this.gameType = state.gameType;
+                this.awaitingResume = false;
+                this.jokerChoiceSent = false;
+                this.kozelSelectedIdxs = [];
+                this.kozelSuitLock = null;
+                document.getElementById('displayRoomId').textContent = roomId;
+                this.applyRoomState(state);
+            });
+        }
+
+        for (const event of ['playerJoined', 'playerLeft', 'roomUpdated', 'gameState']) {
+            this.socket.on(event, state => {
+                if (this.canUseRoom() && state.roomId === this.roomId) this.applyRoomState(state);
+            });
+        }
+
+        // Every start, bid and play is followed by a snapshot with this seat's hand.
+        this.socket.on('gameFinished', state => {
+            if (this.membership && state.roomId === this.roomId) this.applyRoomState(state);
         });
 
-        this.socket.on('reconnect_failed', () => {
-            console.error('❌ Все попытки переподключения исчерпаны');
-            this.updateStatus('❌ Не удалось подключиться', 'error');
-            this.isReconnecting = false;
-
-            // ✅ Возвращаем в меню после неудачи
-            if (this.wasInGame) {
-                setTimeout(() => {
-                    alert('❌ Не удалось восстановить соединение\n\nВы вернётесь в главное меню.');
-                    this.showScreen('menuScreen');
-                    this.wasInGame = false;
-                }, 1000);
-            }
+        this.socket.on('resumeFailed', ({ reason } = {}) => {
+            if (this.awaitingResume) this.resetRoom(reason || 'Место в комнате больше недоступно.');
         });
-
-        this.socket.on('roomCreated', ({ roomId, playerIdx, state }) => {
-            console.log('🏠 Комната создана:', roomId);
-            this.gameType = state?.gameType || this.getSelectedGameType();
-            this.roomId = roomId;
-            this.playerIdx = playerIdx;
-            this.wasInGame = false;
-            if (state) this.gameState = state;
-            document.getElementById('displayRoomId').textContent = roomId;
-            this.showScreen('waitingScreen');
-            this.updatePlayersList();
-        });
-
-        this.socket.on('roomJoined', ({ roomId, playerIdx, state }) => {
-            console.log('🚪 В комнате:', roomId);
-            this.gameType = state?.gameType || this.getSelectedGameType();
-            this.roomId = roomId;
-            this.playerIdx = playerIdx;
-            this.wasInGame = false;
-            if (state) this.gameState = state;
-            document.getElementById('displayRoomId').textContent = roomId;
-            this.showScreen('waitingScreen');
-            this.updatePlayersList();
-        });
-
-        this.socket.on('playerJoined', (state) => {
-            console.log('👥 Игрок присоединился');
-            this.gameState = state;
-            this.updatePlayersList();
-        });
-
-        this.socket.on('playerLeft', (state) => {
-            console.log('👤 Игрок вышел');
-            this.gameState = state;
-            this.updatePlayersList();
-        });
-
-        this.socket.on('roomUpdated', (state) => {
-            console.log('⚙️ Комната обновлена');
-            this.gameState = state;
-            this.updatePlayersList();
-        });
-
-        this.socket.on('gameStarted', (state) => {
-            console.log('🎮 Игра началась!');
-            this.gameState = state;
-            this.wasInGame = true;
-            this.showScreen('gameScreen');
-            this.requestGameState();
-        });
-
-        this.socket.on('bidMade', (state) => {
-            console.log('📢 Заявка сделана');
-            this.gameState = state;
-
-            // ✅ В СЛЕПОЙ — после ставки запрашиваем состояние с рукой
-            if (this.gameState.mode === '👁️ Слепая' && this.gameState.players[this.playerIdx]?.hasBid) {
-                console.log('👁️ Ставка сделана — запрашиваем карты');
-                this.requestGameState();
-            } else {
-                this.requestGameState();
-            }
-        });
-
-        this.socket.on('cardPlayed', (state) => {
-            console.log('🃏 Карта сыграна');
-
-            if (state.hand !== undefined) {
-                this.myHand = state.hand;
-            }
-
-            this.gameState = state;
-
-            // Для Козла снимаем блокировку после любого серверного апдейта.
-            if (state.gameType === 'kozel') {
-                this.isProcessing = false;
-                if (this.playCardTimeout) {
-                    clearTimeout(this.playCardTimeout);
-                    this.playCardTimeout = null;
-                }
-            }
-
-            // ✅ Разблокируем только если взятка завершена
-            if (state.trickEnded || state.roundEnded) {
-                this.isProcessing = false;
-                if (this.playCardTimeout) {
-                    clearTimeout(this.playCardTimeout);
-                    this.playCardTimeout = null;
-                }
-            }
-
-            this.updateGameDisplay();
-        });
-
-        // ✅ ОБРАБОТЧИК: Карты очищены со стола
-        this.socket.on('trickCleared', (state) => {
-            console.log('🎴 Карты очищены со стола');
-            console.log('🃏 Карт в руке:', state.hand?.length || 0);
-            console.log('📊 cardsOnTable:', state.cardsOnTable?.length || 0);
-
-            // ✅ Обновляем gameState но НЕ myHand (он придёт с gameState)
-            this.gameState = state;
-
-            // ✅ Обновляем интерфейс чтобы показать пустой стол
-            this.updateCardsOnTable();
-            this.updateHeaders();
-
-            console.log('⏳ Ждём gameState с рукой...');
-        });
-
-        this.socket.on('gameState', (state) => {
-            console.log('📊 Получено состояние игры');
-            console.log('🃏 Карт в руке:', state.hand?.length || 0);
-
-            this.gameState = state;
-            this.myHand = this.prepareCards(state.hand)
-
-            console.log('✅ myHand обновлён:', this.myHand.length, 'карт');
-
-            // ✅ Разблокируем только если не ожидание джокера
-            if (!state.waitingForJokerChoice) {
-                this.isProcessing = false;
-                if (this.playCardTimeout) {
-                    clearTimeout(this.playCardTimeout);
-                    this.playCardTimeout = null;
-                }
-            }
-
-            if (state.gameType === 'kozel') {
-                this.isProcessing = false;
-                if (this.playCardTimeout) {
-                    clearTimeout(this.playCardTimeout);
-                    this.playCardTimeout = null;
-                }
-            }
-
-            this.updateGameDisplay();
-        });
-
-        this.socket.on('gameFinished', (state) => {
-            console.log('🏆 Игра завершена!');
-            this.gameState = state;
-            this.wasInGame = false;
-            this.showResults();
-        });
-
-        this.socket.on('gameAborted', ({ reason, finalState }) => {
-            console.log('🏁 Игра прервана:', reason);
-            this.wasInGame = false;
-            alert(`🏁 ${reason}\n\nРаунд завершён досрочно.`);
-            this.showScreen('menuScreen');
-            this.updateStatus('🔄 Готов к новой игре', 'success');
-        });
-
-        this.socket.on('playerDisconnected', ({ playerName, reason, gameState }) => {
-            console.log('⚠️ Игрок отключился:', playerName, reason);
-            alert(`⚠️ ${reason}\n\nИгрок "${playerName}" покинул стол.\n\nИгра будет завершена.`);
-            this.wasInGame = false;
-            this.showScreen('menuScreen');
-            this.updateStatus('⚠️ Игра прервана', 'error');
-        });
-
         this.socket.on('roomClosed', ({ reason }) => {
-            console.log('🚪 Комната закрыта:', reason);
-            this.wasInGame = false;
-            alert(`🚪 ${reason}\n\nВы вернётесь в главное меню.`);
-            this.showScreen('menuScreen');
-            this.roomId = null;
-            this.playerIdx = null;
+            if (this.membership) this.resetRoom(reason);
         });
 
         this.socket.on('error', (error) => {
-            console.error('⚠️ Ошибка:', error);
-
-            // ✅ РАЗБЛОКИРУЕМ интерфейс при ошибке!
             this.isProcessing = false;
-            if (this.playCardTimeout) {
-                clearTimeout(this.playCardTimeout);
-                this.playCardTimeout = null;
-            }
+            this.jokerChoiceSent = false;
 
             if (error.includes('Недопустимый ход')) {
                 alert('⚠️ ' + error + '\n\n📜 ПРАВИЛА РАСПИСНОГО ПОКЕРА:\n' +
@@ -331,40 +161,8 @@ class OnlinePokerGame {
             this.updateStatus(error, 'error');
         });
 
-        // ✅ ОБРАБОТЧИК: Раунд завершен
-        this.socket.on('roundFinished', ({ roundNumber, totalRounds, playersScores }) => {
-            console.log('🎯 Раунд завершен:', roundNumber, 'из', totalRounds);
-
-            // ✅ Показываем уведомление о завершении раунда
-            this.showRoundFinishedNotification(roundNumber, totalRounds, playersScores);
-
-            // ✅ Блокируем интерфейс на время паузы
-            this.isProcessing = true;
-        });
-
-        // ✅ ОБРАБОТЧИК: Новый раунд начался
-        this.socket.on('roundStarted', (state) => {
-            console.log('🎴 Новый раунд начался');
-            console.log('🃏 Карт в руке:', state.hand?.length || 0);
-
-            this.gameState = state;
-            this.myHand = this.prepareCards(state.hand)
-            this.isProcessing = false;
-            this.updateGameDisplay();
-        });
-
-        // ✅ ОБРАБОТЧИК: Джокер сыгран — нужно выбрать силу (и возможно масть)
-        this.socket.on('jokerPlayed', ({ playerIdx, playerName, card, trickNumber, isFirstCard }) => {
-            console.log('🃏 jokerPlayed:', { playerIdx, playerName, card, trickNumber, isFirstCard });  // ✅ ОТЛАДКА
-
-            if (playerIdx === this.playerIdx) {
-                console.log('🎨 Показываем модальное окно, isFirstCard:', isFirstCard);  // ✅ ОТЛАДКА
-                this.showJokerChoiceModal(card, trickNumber, isFirstCard);
-            } else {
-                this.updateStatus(`⏳ ${playerName} выбирает ${isFirstCard ? 'масть и силу' : 'силу'} джокера...`, 'warning');
-                // ✅ Блокируем интерфейс пока игрок не выберет
-                this.isProcessing = true;
-            }
+        this.socket.on('roundFinished', ({ roundNumber, totalRounds, playersScores, modeKey }) => {
+            if (this.canUseRoom()) this.showRoundFinishedNotification(roundNumber, totalRounds, playersScores, modeKey);
         });
     }
     
@@ -385,50 +183,56 @@ class OnlinePokerGame {
         .sort((a, b) => this.getSortValue(b) - this.getSortValue(a));
     }
 
+    textElement(tagName, text, className = '') {
+        const element = document.createElement(tagName);
+        element.className = className;
+        element.textContent = text;
+        return element;
+    }
+
     // ✅ МЕТОД: Показ уведомления о завершении раунда
-    showRoundFinishedNotification(roundNumber, totalRounds, playersScores) {
+    showRoundFinishedNotification(roundNumber, totalRounds, playersScores, modeKey) {
         // ✅ Создаём уведомление
         const notification = document.createElement('div');
         notification.className = 'round-finished-notification';
         notification.id = 'roundFinishedNotification';
 
-        // ✅ Формируем таблицу результатов раунда
-        let scoresHTML = '';
+        const scores = document.createElement('div');
+        scores.className = 'scores-container';
         playersScores.forEach(player => {
             const success = player.tricks === player.bid;
-            scoresHTML += `
-            <div class="player-score ${success ? 'success' : 'fail'}">
-                <span class="player-name">${player.name}</span>
-                <span class="player-result">
-                    ${player.tricks}/${player.bid}
-                    ${success ? '✅' : '❌'}
-                </span>
-            </div>
-        `;
+            const row = document.createElement('div');
+            let result = `${player.tricks}/${player.bid} ${success ? '✅' : '❌'}`;
+            row.className = 'player-score';
+            if (modeKey === 'KHAPKI') {
+                result = `Взяток: ${player.tricks} · +${player.points}`;
+            } else {
+                row.classList.add(success ? 'success' : 'fail');
+            }
+            row.append(
+                this.textElement('span', player.name, 'player-name'),
+                this.textElement('span', result, 'player-result')
+            );
+            scores.appendChild(row);
         });
 
-        notification.innerHTML = `
-        <div class="trophy">🎯</div>
-        <div class="round-title">Раунд завершен</div>
-        <div class="round-number">${roundNumber} из ${totalRounds}</div>
-        <div class="scores-container">
-            ${scoresHTML}
-        </div>
-        <div class="countdown">
-            Следующий раунд через <span id="countdownTimer">5</span> сек...
-        </div>
-    `;
-
+        const timer = this.textElement('span', '5');
+        timer.id = 'countdownTimer';
+        const countdown = document.createElement('div');
+        countdown.className = 'countdown';
+        countdown.append('Следующий раунд через ', timer, ' сек...');
+        notification.append(
+            this.textElement('div', 'Раунд завершен', 'round-title'),
+            this.textElement('div', `${roundNumber} из ${totalRounds}`, 'round-number'),
+            scores, countdown
+        );
         document.body.appendChild(notification);
 
         // ✅ Запускаем обратный отсчёт
         let secondsLeft = 5;
         const countdownInterval = setInterval(() => {
             secondsLeft--;
-            const timerElement = document.getElementById('countdownTimer');
-            if (timerElement) {
-                timerElement.textContent = secondsLeft;
-            }
+            timer.textContent = secondsLeft;
 
             if (secondsLeft <= 0) {
                 clearInterval(countdownInterval);
@@ -437,60 +241,123 @@ class OnlinePokerGame {
 
         // ✅ Удаляем уведомление через 5 секунд
         setTimeout(() => {
-            notification.style.animation = 'roundFinishedSlide 0.4s ease reverse forwards';
-            setTimeout(() => {
-                notification.remove();
-            }, 400);
+            notification.remove();
         }, 5000);
     }
 
 
-    attemptReconnect() {
-        if (this.isReconnecting) return;
-
-        this.isReconnecting = true;
-        this.reconnectAttempts = 0;
-
-        console.log('🔄 Запуск процесса переподключения...');
-
-        const tryReconnect = () => {
-            if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-                console.error('❌ Все попытки переподключения исчерпаны');
-                this.isReconnecting = false;
-                return;
+    readMembership() {
+        try {
+            const saved = JSON.parse(sessionStorage.getItem('raspisnoy.room'));
+            if (saved && typeof saved.roomId === 'string' && typeof saved.resumeToken === 'string') {
+                return { roomId: saved.roomId, resumeToken: saved.resumeToken };
             }
-
-            this.reconnectAttempts++;
-            console.log(`🔄 Попытка ${this.reconnectAttempts}/${this.maxReconnectAttempts}`);
-
-            this.updateStatus(`🔄 Переподключение... (${this.reconnectAttempts}/${this.maxReconnectAttempts})`, 'warning');
-
-            // ✅ Пытаемся подключиться
-            this.socket.connect();
-
-            // ✅ Если не подключились за 3 секунды — пробуем снова
-            setTimeout(() => {
-                if (!this.socket.connected && this.isReconnecting) {
-                    tryReconnect();
-                }
-            }, 3000);
-        };
-
-        tryReconnect();
+        } catch {
+            // The browser may disable tab storage.
+        }
+        return null;
     }
 
-    // ✅ МЕТОД: Сброс состояния реконнекта
-    resetReconnectState() {
-        this.reconnectAttempts = 0;
-        this.isReconnecting = false;
-        this.wasInGame = false;
+    saveMembership(membership) {
+        this.membership = membership;
+        try {
+            if (membership) sessionStorage.setItem('raspisnoy.room', JSON.stringify(membership));
+            else sessionStorage.removeItem('raspisnoy.room');
+        } catch {
+            // The in-memory credential still supports transport reconnects.
+        }
+    }
+
+    canUseRoom() {
+        return Boolean(this.membership && this.socket.connected && !this.awaitingResume);
+    }
+
+    canAct() {
+        return this.canUseRoom() && !this.gameState?.gamePaused && !this.isProcessing;
+    }
+
+    canPlay() {
+        return this.canAct() && this.gameState?.gameState === 'playing'
+            && !this.gameState.waitingForJokerChoice && !this.gameState.trickCompleted;
+    }
+
+    updateRoomAvailability() {
+        let message = '';
+        if (this.membership && !this.canUseRoom()) {
+            message = 'Восстанавливаем соединение с комнатой…';
+        } else if (this.gameState?.gamePaused) {
+            message = 'Игра на паузе. Ждём возвращения игрока.';
+        }
+        const notice = document.getElementById('roomConnectionNotice');
+        notice.textContent = message;
+        notice.hidden = !message;
+        document.getElementById('waitingScreen').inert = Boolean(message);
+        document.getElementById('gameScreen').inert = Boolean(message);
+        if (message) {
+            const scores = document.getElementById('scoreDialog');
+            if (scores?.open) scores.close();
+            document.getElementById('jokerChoiceModal')?.remove();
+        }
+    }
+
+    applyRoomState(state) {
+        this.gameState = state;
+        if (Number.isInteger(state.playerIdx)) this.playerIdx = state.playerIdx;
+        if (Array.isArray(state.hand)) this.myHand = this.prepareCards(state.hand);
+        this.isProcessing = false;
+        this.updateRoomAvailability();
+
+        if (state.gameState === 'waiting') {
+            this.showScreen('waitingScreen');
+            this.updatePlayersList();
+        } else if (state.gameState === 'finished') {
+            this.saveMembership(null);
+            document.getElementById('jokerChoiceModal')?.remove();
+            document.getElementById('roundFinishedNotification')?.remove();
+            this.showResults();
+        } else {
+            this.showScreen('gameScreen');
+            this.updateGameDisplay();
+            const modal = document.getElementById('jokerChoiceModal');
+            if (state.waitingForJokerChoice && state.pendingJoker && !state.gamePaused) {
+                if (!modal && !this.jokerChoiceSent) {
+                    const { card, isFirstCard } = state.pendingJoker;
+                    this.showJokerChoiceModal(card, state.currentTrick + 1, isFirstCard);
+                }
+            } else {
+                this.jokerChoiceSent = false;
+                modal?.remove();
+            }
+        }
+    }
+
+    resetRoom(reason) {
+        this.saveMembership(null);
+        this.roomId = null;
+        this.playerIdx = null;
+        this.gameState = null;
+        this.myHand = [];
+        this.isProcessing = false;
+        this.awaitingResume = false;
+        this.jokerChoiceSent = false;
+        this.handSelectionKey = null;
+        this.selectedPokerCardId = null;
+        this._kozelPausedTrickKey = null;
+        this.kozelSelectedIdxs = [];
+        document.getElementById('jokerChoiceModal')?.remove();
+        document.getElementById('roundFinishedNotification')?.remove();
+        this.updateRoomAvailability();
+        this.showScreen('menuScreen');
+        this.updateStatus(reason, 'warning');
     }
 
     createRoom(testMode = false) {
+        if (!this.socket.connected || this.membership || this.isProcessing) return;
         const playerName = document.getElementById('playerName').value.trim();
         if (!playerName) { alert('Введите ваше имя!'); return; }
         this.gameType = this.getSelectedGameType();
 
+        this.isProcessing = true;
         this.socket.emit('createRoom', {
             playerName,
             maxPlayers: this.gameType === 'kozel' ? 2 : 4,
@@ -500,31 +367,30 @@ class OnlinePokerGame {
     }
 
     joinRoom() {
+        if (!this.socket.connected || this.membership || this.isProcessing) return;
         const playerName = document.getElementById('playerName').value.trim();
         const roomId = document.getElementById('roomIdInput').value.trim().toUpperCase();
         if (!playerName) { alert('Введите ваше имя!'); return; }
         if (!roomId) { alert('Введите код комнаты!'); return; }
         this.gameType = this.getSelectedGameType();
+        this.isProcessing = true;
         this.socket.emit('joinRoom', { roomId, playerName, gameType: this.gameType });
     }
 
     startGame() {
-        console.log('🚀 Начало игры');
+        if (!this.canAct() || this.playerIdx !== 0 || this.gameState?.gameState !== 'waiting') return;
+        this.isProcessing = true;
         this.socket.emit('startGame', { roomId: this.roomId });
     }
 
     makeBid(bid) {
-        if (this.isProcessing) return;
+        if (!this.canAct() || this.gameState?.gameState !== 'bidding' || this.getCurrentPlayerIdx() !== this.playerIdx) return;
         this.isProcessing = true;
-        console.log('📢 Заявка:', bid);
-        this.socket.emit('makeBid', { roomId: this.roomId, playerIdx: this.playerIdx, bid: bid });
+        this.socket.emit('makeBid', { roomId: this.roomId, bid });
     }
 
     playCard(cardIdx, action = null) {
-        if (this.isProcessing) {
-            console.log('⚠️ Уже обрабатывается запрос, игнорируем');
-            return;
-        }
+        if (!this.canPlay() || this.getCurrentPlayerIdx() !== this.playerIdx) return;
 
         if (!this.myHand || this.myHand.length === 0) {
             console.warn('⚠️ Нет карт в руке');
@@ -539,30 +405,20 @@ class OnlinePokerGame {
             return;
         }
 
-        console.log('🃏 playCard вызван:', { cardIdx: isKozel ? cardIdxs : cardIdxs[0], action, playerIdx: this.playerIdx });
-
         // ✅ БЛОКИРУЕМ интерфейс СРАЗУ, до отправки
         this.isProcessing = true;
 
-        this.playCardTimeout = setTimeout(() => {
-            console.warn('⚠️ Таймаут хода, сброс isProcessing');
-            this.isProcessing = false;
-            this.playCardTimeout = null;
-        }, 5000);
-
         this.socket.emit('playCard', {
             roomId: this.roomId,
-            playerIdx: this.playerIdx,
             cardIdx: isKozel ? cardIdxs : cardIdxs[0],
             action: action
         });
     }
 
-    requestGameState() {
-        this.socket.emit('getGameState', { roomId: this.roomId, playerIdx: this.playerIdx });
-    }
-
     showScreen(screenId) {
+        const scores = document.getElementById('scoreDialog');
+        if (screenId !== 'gameScreen' && scores?.open) scores.close();
+        if (document.getElementById(screenId).classList.contains('active')) return;
         document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
         document.getElementById(screenId).classList.add('active');
     }
@@ -576,11 +432,13 @@ class OnlinePokerGame {
     updatePlayersList() {
         if (!this.gameState) return;
         const list = document.getElementById('playersList');
-        list.innerHTML = '<h3>👥 Игроки:</h3>';
+        list.replaceChildren(this.textElement('h2', 'Игроки'));
         this.gameState.players.forEach((player, idx) => {
             const div = document.createElement('div');
             div.className = 'player-waiting';
-            div.innerHTML = `${idx === this.playerIdx ? '👉 ' : ''}${player.name} ${player.isDealer ? '👑' : ''}`;
+            div.append(this.textElement('span', player.name));
+            if (idx === this.playerIdx) div.appendChild(this.textElement('small', ' · Вы'));
+            if (player.isDealer) div.appendChild(this.textElement('small', ' · Сдающий'));
             list.appendChild(div);
         });
 
@@ -600,8 +458,8 @@ class OnlinePokerGame {
         const help = document.getElementById('modeHelp');
         if (!container || !help || !this.gameState) return;
         if (this.gameState.gameType === 'kozel') {
-            container.innerHTML = '<div style="opacity: 0.9;">🐐 Козел 1×1 (фиксированные правила)</div>';
-            help.textContent = 'В этом режиме нет выбора кампании.';
+            container.textContent = 'Козёл один на один';
+            help.textContent = 'Партия до 12 штрафных очков.';
             return;
         }
 
@@ -622,23 +480,23 @@ class OnlinePokerGame {
             container.innerHTML = '';
 
             const list = document.createElement('div');
-            list.className = 'mode-list'
+            list.className = 'mode-list';
 
             availableModes.forEach(({ key, name }) => {
                 const row = document.createElement('label');
-                row.className = 'mode-item'
-                if(isHost){
-                    row.style.cursor = 'pointer'
+                row.className = 'mode-item';
+                if (isHost) {
+                    row.style.cursor = 'pointer';
                 }
 
                 const cb = document.createElement('input');
                 cb.type = 'checkbox';
                 cb.dataset.modeKey = key;
-                // cb.disabled = !isHost;
+                cb.disabled = !isHost;
                 cb.checked = selectedModeKeys.includes(key);
 
                 const text = document.createElement('span');
-                text.textContent = name;
+                text.textContent = name.replace(/^\S+ (?=[А-ЯЁ])/, '');
 
                 row.appendChild(cb);
                 row.appendChild(text);
@@ -650,7 +508,8 @@ class OnlinePokerGame {
             // ✅ Обновляем checked/disabled без пересоздания DOM
             const inputs = [...container.querySelectorAll('input[type="checkbox"][data-mode-key]')];
             inputs.forEach((cb) => {
-                // cb.disabled = !isHost;
+                cb.disabled = !isHost;
+                cb.parentElement.style.cursor = isHost ? 'pointer' : '';
                 cb.checked = selectedModeKeys.includes(cb.dataset.modeKey);
             });
         }
@@ -661,21 +520,16 @@ class OnlinePokerGame {
 
         if (!container.dataset.bound) {
             container.addEventListener('change', () => {
-                if (!this.roomId) return;
+                if (!this.canAct() || this.playerIdx !== 0 || this.gameState?.gameState !== 'waiting') return;
 
                 const inputs = [...container.querySelectorAll('input[type="checkbox"][data-mode-key]')];
                 const modeKeys = inputs.filter(i => i.checked).map(i => i.dataset.modeKey);
 
                 // ✅ Нельзя оставить пусто
                 if (modeKeys.length === 0) {
-                    const first = inputs[0];
-                    if (first) first.checked = true;
+                    inputs.forEach(cb => { cb.checked = this.gameState.selectedModeKeys.includes(cb.dataset.modeKey); });
                     return;
                 }
-
-                const normalized = [...modeKeys].sort().join(',');
-                if (this._lastSentModeKeys === normalized) return;
-                this._lastSentModeKeys = normalized;
 
                 this.socket.emit('setRoomModes', { roomId: this.roomId, modeKeys });
             });
@@ -688,229 +542,239 @@ class OnlinePokerGame {
             console.log('⚠️ Нет состояния игры');
             return;
         }
-        console.log('🎨 Обновление интерфейса...');
+        if (this.gameState.gameState === 'finished') {
+            this.showResults();
+            return;
+        }
         this.updateHeaders();
+        this.updateScoreboards();
         this.updatePlayersArea();
         this.updateCardsOnTable();
         this.updateControlArea();
     }
 
-    updateHeaders() {
-        const modeBar = document.getElementById('modeBar');
-        const turnBar = document.getElementById('turnBar');
-        const infoBar = document.getElementById('infoBar');
-
-        modeBar.textContent = `${this.gameState.mode}${this.gameState.testMode ? ' 🧪' : ''}`;
-
-        modeBar.textContent = `${this.gameState.mode}`;
-
-        modeBar.className = 'mode-bar';
-        turnBar.className = 'turn-bar';
-
-        if (this.gameState.mode === '😈 Мизер') {
-            modeBar.classList.add('miser');
-            turnBar.classList.add('miser');
-        }
-
-        const maxRounds = this.gameState.maxRounds || 11;
-        infoBar.innerHTML = `
-        <span>${this.gameState.gameType === 'kozel' ? '🐐 Козел' : '🎰 Покер'}</span>
-        <span>|</span>
-        <span>🎲 ${this.gameState.roundNumber}/${maxRounds}</span>
-        <span>|</span>
-        <span>🃏 ${this.gameState.cardsPerRound}</span>
-        <span>|</span>
-        <span>${SUITS_VIEW_MAP[this.gameState.trumpSuit] || '🚫'}</span>
-        ${this.gameState.testMode ? '<span style="color: var(--accent);">🧪 ТЕСТ</span>' : ''}
-    `;
-
-        document.getElementById('progressBar').textContent =
-            `Режим ${this.gameState.modeIdx}/${this.gameState.totalModes}`;
-
-        if (this.gameState.gameState === 'bidding') {
-            const currentPlayer = this.gameState.players[this.gameState.currentPlayer];
-            document.getElementById('turnBar').textContent = `📢 ${currentPlayer.name} (заявка)`;
-        } else if (this.gameState.gameState === 'playing') {
-            const currentPlayerIdx = this.getCurrentPlayerIdx();
-            const currentPlayer = this.gameState.players[currentPlayerIdx];
-            document.getElementById('turnBar').textContent = currentPlayer ? `🎴 ${currentPlayer.name}` : '🎴 Ход: ...';
-        } else {
-            document.getElementById('turnBar').textContent = '';
-        }
-
+    usesBids() {
+        const { gameType, mode } = this.gameState;
+        return gameType === 'poker' && mode !== '🔥 Хапки' && mode !== '😈 Мизер';
     }
 
-    getPlayerPosition(idx){
-        const playersAmount = this.gameState.players.length;
-        const playerPos = (idx - this.playerIdx + playersAmount) % playersAmount;
-        return PLAYERS_POSITIONS[playersAmount][playerPos]
+    isHandHidden() {
+        return this.gameState.mode === '👁️ Слепая' && !this.gameState.players[this.playerIdx]?.hasBid;
+    }
+
+    updateHeaders() {
+        const state = this.gameState;
+        const kozel = state.gameType === 'kozel';
+        const online = state.players.filter(player => player.isConnected !== false).length;
+        const current = this.getCurrentPlayerIdx();
+        const myTurn = current === this.playerIdx;
+        const name = state.players[current]?.name || 'Соперник';
+        const title = kozel ? 'Козёл' : state.mode?.split(' ').slice(1).join(' ') || state.mode;
+        document.getElementById('gameBrand').textContent = kozel ? 'Козёл' : 'Расписной покер';
+        document.getElementById('gameRoomCode').textContent = state.roomId;
+        document.getElementById('gamePlayerCount').textContent = countLabel(online, 'игрок', 'игрока', 'игроков') + ' онлайн';
+        document.getElementById('modeBar').textContent = title;
+        const round = document.getElementById('progressBar');
+        round.textContent = kozel ? `Кон ${state.roundNumber}` : `Раунд ${state.roundNumber} из ${state.maxRounds}`;
+        round.title = kozel ? '' : `Режим ${state.modeIdx} из ${state.totalModes}${state.testMode ? ' · Тестовая раздача' : ''}`;
+        const trick = state.currentTrick + (state.trickCompleted ? 0 : 1);
+        document.getElementById('infoBar').textContent = kozel ? `В колоде ${state.kozel.deckCount}`
+            : state.gameState === 'bidding' ? 'Торговля' : `Взятка ${trick} из ${state.cardsPerRound}`;
+        document.getElementById('handCount').textContent = this.isHandHidden() ? 'Скрыта до заявки'
+            : countLabel(this.myHand.length, 'карта', 'карты', 'карт');
+
+        let status;
+        if (state.gamePaused) status = 'Пауза';
+        else if (state.gameState === 'roundEnd') status = 'Итоги кона';
+        else if (state.trickCompleted) status = state.trickLeader === this.playerIdx ? 'Ваша взятка' : `Взятка · ${state.players[state.trickLeader].name}`;
+        else if (state.waitingForJokerChoice) status = state.pendingJoker ? 'Выберите силу джокера' : 'Выбирают силу джокера';
+        else if (state.gameState === 'bidding') status = myTurn ? 'Ваша заявка' : `Заявка · ${name}`;
+        else status = myTurn ? 'Ваш ход' : `Ход · ${name}`;
+        document.getElementById('turnBar').textContent = status;
+
+        const suit = state.trumpSuit;
+        const red = suit === '♥' || suit === '♦' ? ' red' : '';
+        const suitIcon = () => this.textElement('b', suit, 'trump-symbol' + red);
+        for (const id of ['trumpLabel', 'mobileTrump']) {
+            const label = document.getElementById(id);
+            if (suit) label.replaceChildren(id === 'mobileTrump' ? 'Козырь ' : '', suitIcon(), ' ' + SUIT_NAMES[suit]);
+            else label.textContent = 'Без козыря';
+        }
+        document.getElementById('trumpArt').replaceChildren(this.textElement('div', '', 'back'),
+            this.textElement('div', suit || '✧', 'trump-emblem' + red));
+    }
+
+    seatPosition(idx) {
+        const length = this.gameState.players.length;
+        return SEATS[length][(idx - this.playerIdx + length) % length];
     }
 
     updatePlayersArea() {
         const area = document.getElementById('playersArea');
-        area.innerHTML = '';
+        const state = this.gameState;
+        const biddingMode = this.usesBids();
+        area.replaceChildren();
+        const current = state.gamePaused || state.trickCompleted || state.gameState === 'roundEnd' ? null : this.getCurrentPlayerIdx();
 
-        this.gameState.players.forEach((player, idx) => {
-            const wrapper = document.createElement('div');
-            wrapper.className = `player-wrapper player-position-${this.getPlayerPosition(idx)}`;
+        state.players.forEach((player, idx) => {
+            const own = idx === this.playerIdx;
+            const seat = document.createElement('div');
+            seat.className = own ? 'your-seat' : 'seat ' + this.seatPosition(idx);
+            if (idx === current) seat.classList.add('current');
+            seat.title = player.name + (player.isDealer ? ' · Сдающий' : '');
+            if (own) {
+                seat.append(this.textElement('i', '', 'dot'), 'Вы');
+            } else {
+                const art = this.textElement('div', '', 'seat-art');
+                art.appendChild(this.textElement('span', Array.from(player.name)[0]?.toUpperCase() || '', 'avatar'));
+                const name = this.textElement('b', player.name, 'seat-name');
+                name.title = player.name;
+                seat.append(art, name);
+            }
+            if (player.isDealer) {
+                const badge = this.textElement('span', 'С', 'dealer-mark');
+                badge.title = 'Сдающий';
+                badge.setAttribute('aria-label', 'Сдающий');
+                seat.appendChild(badge);
+            }
+            const bid = player.hasBid ? player.bid : '—';
+            const numbers = this.textElement('span', biddingMode ? `${player.tricks} / ${bid}`
+                : countLabel(player.tricks, 'взятка', 'взятки', 'взяток'), 'seat-numbers');
+            numbers.title = biddingMode ? `Взято: ${player.tricks}, заявка: ${bid}` : numbers.textContent;
+            numbers.setAttribute('aria-label', numbers.title);
+            seat.appendChild(numbers);
+            area.appendChild(seat);
+        });
+        this.updatePlayerHand();
+    }
 
-            if (idx === this.playerIdx) wrapper.classList.add('active');
-            if (player.isDealer) wrapper.classList.add('dealer');
+    updateScoreboards() {
+        const state = this.gameState;
+        const kozel = state.gameType === 'kozel';
+        const bids = this.usesBids();
+        const columns = ['Игрок', 'Взято', ...(kozel ? ['Карты', 'Штраф'] : bids ? ['Заявка', 'Очки'] : ['Очки'])];
+        for (const id of ['scoreboard', 'mobileScoreboard']) {
+            const table = document.createElement('table');
+            const head = document.createElement('thead');
+            const headings = document.createElement('tr');
+            for (const label of columns) {
+                const th = this.textElement('th', label);
+                th.scope = 'col';
+                headings.appendChild(th);
+            }
+            head.appendChild(headings);
+            const body = document.createElement('tbody');
+            state.players.forEach((player, idx) => {
+                const row = document.createElement('tr');
+                const own = idx === this.playerIdx;
+                row.setAttribute('data-player', own ? 'you' : String(idx));
+                const name = document.createElement('td');
+                name.title = player.name;
+                name.append(this.textElement('i', '', 'name-dot ' + this.seatPosition(idx)), own ? 'Вы' : player.name);
+                row.append(name, this.textElement('td', player.tricks));
+                if (bids) row.appendChild(this.textElement('td', player.hasBid ? player.bid : '—'));
+                if (kozel) row.appendChild(this.textElement('td', player.handLength));
+                row.appendChild(this.textElement('td', kozel ? player.penalties : player.score));
+                body.appendChild(row);
+            });
+            table.append(head, body);
+            document.getElementById(id).replaceChildren(table);
+        }
+    }
 
-            // ✅ ДЛЯ ТЕКУЩЕГО ИГРОКА — ИСПОЛЬЗУЕМ this.myHand
-            if (idx === this.playerIdx && this.myHand && this.myHand.length > 0) {
-                const isBidding = this.gameState.gameState === 'bidding';
-                const currentPlayerIdx = this.getCurrentPlayerIdx();
-                const isMyTurn = this.gameState.gameState === 'playing' && currentPlayerIdx === this.playerIdx;
-                const cardsClickable = !isBidding && isMyTurn;
+    syncHandSelection() {
+        const state = this.gameState;
+        // A server index can refer to a different card after a play or a new deal.
+        const key = JSON.stringify([
+            this.roomId, this.playerIdx, state.gameType, state.gameState, state.modeIdx, state.roundNumber,
+            state.currentTrick, this.getCurrentPlayerIdx(), state.waitingForJokerChoice, state.trickCompleted,
+            (state.cardsOnTable || []).map(({ card, playerIdx, trickComplete }) => [playerIdx, card.rank, card.suit, trickComplete]),
+            this.myHand.map(card => [card.id, card.rank, card.suit]),
+        ]);
+        if (key !== this.handSelectionKey) {
+            this.handSelectionKey = key;
+            this.selectedPokerCardId = null;
+            this.kozelSelectedIdxs = [];
+            this.kozelSuitLock = null;
+        }
+    }
 
-                const validIndices = cardsClickable ? this.getValidClientIndices() : [];
+    kozelCompletedTrickKey() {
+        return (this.gameState.cardsOnTable || []).filter(entry => entry.trickComplete)
+            .map(({ card }) => card.rank + card.suit).join(',');
+    }
 
-                const fullHand = document.createElement('div');
-                fullHand.className = 'player-full-hand';
+    legalHandIndices() {
+        if (!this.canPlay() || this.getCurrentPlayerIdx() !== this.playerIdx) return [];
+        const indices = this.getValidClientIndices();
+        if (this.gameState.gameType !== 'kozel') return indices;
+        const completedTrick = this.kozelCompletedTrickKey();
+        if (completedTrick && (this._kozelPausedTrickKey !== completedTrick || !this._kozelPauseExpired)) return [];
 
-                this.myHand.forEach((card, cardIdx) => {
-                    const miniCard = this.createPlayerCardMini(
-                        card,
-                        cardsClickable,
-                        validIndices.includes(cardIdx) || isBidding
-                    );
-                    fullHand.appendChild(miniCard);
-                });
-            wrapper.appendChild(fullHand);
-            } 
-
-
-            const playerCard = document.createElement('div');
-            playerCard.className = 'player-card';
-            if (player.isDealer) playerCard.classList.add('dealer');
-
-            const avatarLetter = player.name.charAt(0).toUpperCase();
-            const bidText = player.hasBid ? player.bid : '-';
-
-            playerCard.innerHTML = `
-            <div class="player-avatar">${avatarLetter}</div>
-            <div class="player-name" title="${player.name}">${player.name}</div>
-            <div class="player-stats">
-                <span class="score">💰${player.score}</span>
-                <span class="tricks">🏆${player.tricks}</span>
-                <span>📢${bidText}</span>
-                <span>🃏${player.hasBid ? player.handLength : '?'}</span>
-            </div>
-        `;
-
-            wrapper.appendChild(playerCard);
-            area.appendChild(wrapper);
+        const attackCount = (this.gameState.cardsOnTable || []).filter(entry => !entry.trickComplete).length;
+        return indices.filter(index => {
+            const card = this.myHand[index];
+            if (this.kozelSelectedIdxs.includes(card.id)) return true;
+            if (attackCount) return this.kozelSelectedIdxs.length < attackCount;
+            return !this.kozelSuitLock || card.isSixSpades || card.suit === this.kozelSuitLock;
         });
     }
 
-    createPlayerCardMini(card, isClickable = false, isValid = false) {
-        const cardDiv = document.createElement('div');
-        const cardClass = card.isSixSpades ? 'joker' :
-            card.suit === '♥' || card.suit === '♦' ? 'hearts' : 'spades';
-
-        cardDiv.className = `player-card-mini ${cardClass}`;
-
-        const rank = card.isSixSpades ? '🃏' : card.rank;
-        const suit = card.isSixSpades ? '🃏' : card.suit;
-
-        cardDiv.innerHTML = `
-        <span class="player-card-mini-rank">${rank}</span>
-        <span class="player-card-mini-suit">${suit}</span>
-    `;
-
-        // 🐐 Козел: подсветка выделенных карт
-        const isKozelCard = this.gameState?.gameType === 'kozel';
-        const isSelected = isKozelCard && Array.isArray(this.kozelSelectedIdxs) && this.kozelSelectedIdxs.includes(card.id);
-        if (isSelected) {
-            cardDiv.style.outline = '2px solid #4ecca3';
-            cardDiv.style.outlineOffset = '2px';
-        } else {
-            cardDiv.style.outline = '';
-            cardDiv.style.outlineOffset = '';
+    updatePlayerHand() {
+        const hand = document.getElementById('playerHand');
+        const focusedId = document.activeElement?.dataset?.cardId;
+        this.syncHandSelection();
+        const hidden = this.isHandHidden();
+        const visibleCards = hidden ? [] : this.myHand;
+        hand.classList.toggle('hand-long', visibleCards.length > 6);
+        hand.classList.toggle('hand-full', visibleCards.length > 10);
+        if (hidden) {
+            hand.replaceChildren(this.textElement('span', 'Карты откроются после вашей заявки', 'hand-hidden-message'));
+            return;
         }
 
-        if (!isValid) {
-            cardDiv.classList.add('disabled');
+        const legal = this.legalHandIndices();
+        if (this.gameState.gameType !== 'kozel') {
+            if (legal.length === 1) this.selectedPokerCardId = this.myHand[legal[0]].id;
+            else if (!legal.some(index => this.myHand[index].id === this.selectedPokerCardId)) this.selectedPokerCardId = null;
         }
+        const buttons = visibleCards.map((card, index) => this.createPlayerCardMini(card, legal.includes(index)));
+        hand.replaceChildren(...buttons);
+        if (focusedId !== undefined) buttons.find(button => button.dataset.cardId === focusedId && !button.disabled)?.focus();
+    }
 
-        // ✅ Блокируем клики если isProcessing
-        if (!isClickable || !isValid || this.isProcessing) {
-            cardDiv.title = this.isProcessing ? '⏳ Обработка хода...' : (isClickable ? 'Нельзя ходить этой картой' : 'Ждите своего хода');
-            cardDiv.style.cursor = 'not-allowed';
-            cardDiv.style.opacity = '0.5';  // ✅ Визуальная блокировка
-            return cardDiv;
-        }
-
-        cardDiv.onclick = () => {
-            // ✅ Двойная проверка перед кликом
-            if (this.isProcessing) {
-                console.log('⚠️ Клик заблокирован (isProcessing)');
-                return;
-            }
-
-            // 🐐 КОЗЕЛ: много-картный ход через выделение
-            if (this.gameState?.gameType === 'kozel') {
-                const attackCount = (this.gameState.cardsOnTable || []).filter(e => !e.trickComplete).length;
-                const isDefensePhase = attackCount > 0;
-                const idx = card.id;
-
-                const toggleIdx = (arr, val) => {
-                    const i = arr.indexOf(val);
-                    if (i !== -1) arr.splice(i, 1);
-                    else arr.push(val);
-                };
-
-                if (!isDefensePhase) {
-                    // Атака: не-джокеры должны быть одной масти
-                    const isJoker = card.isSixSpades;
-                    const selected = this.kozelSelectedIdxs.includes(idx);
-
-                    if (selected) {
-                        toggleIdx(this.kozelSelectedIdxs, idx);
+    createPlayerCardMini(card, legal) {
+        const button = document.createElement('button');
+        const state = this.gameState;
+        const isKozel = state.gameType === 'kozel';
+        const selected = isKozel ? this.kozelSelectedIdxs.includes(card.id) : this.selectedPokerCardId === card.id;
+        button.type = 'button';
+        button.className = 'in-hand';
+        button.dataset.cardId = String(card.id);
+        button.dataset.legal = String(legal);
+        button.setAttribute('aria-pressed', String(selected));
+        button.setAttribute('aria-label', playingCardName(card));
+        button.title = playingCardName(card);
+        button.disabled = !legal;
+        button.append(createPlayingCard(card));
+        if (legal) {
+            button.onclick = () => {
+                if (state !== this.gameState || !this.legalHandIndices().some(index => this.myHand[index].id === card.id)) return;
+                if (isKozel) {
+                    if (this.kozelSelectedIdxs.includes(card.id)) {
+                        this.kozelSelectedIdxs = this.kozelSelectedIdxs.filter(id => id !== card.id);
                     } else {
-                        if (!isJoker) {
-                            if (this.kozelSuitLock && card.suit !== this.kozelSuitLock) {
-                                return;
-                            }
-                            if (!this.kozelSuitLock) {
-                                this.kozelSuitLock = card.suit;
-                            }
-                        }
-                        this.kozelSelectedIdxs.push(idx);
+                        this.kozelSelectedIdxs.push(card.id);
                     }
-
-                    // Пересчитываем suitLock по оставшимся не-джокерам
-                    const nonJokers = this.kozelSelectedIdxs
-                        .map((i) => this.myHand.find(c => c.id === i))
-                        .filter((c) => c && !c.isSixSpades);
-                    this.kozelSuitLock = nonJokers.length > 0 ? nonJokers[0].suit : null;
+                    this.kozelSuitLock = this.myHand.find(c => !c.isSixSpades && this.kozelSelectedIdxs.includes(c.id))?.suit || null;
                 } else {
-                    // Защита: количество карт = количеству атакующих
-                    const requiredCount = attackCount;
-                    const selected = this.kozelSelectedIdxs.includes(idx);
-
-                    if (selected) {
-                        toggleIdx(this.kozelSelectedIdxs, idx);
-                    } else {
-                        if (this.kozelSelectedIdxs.length >= requiredCount) return;
-                        this.kozelSelectedIdxs.push(idx);
-                    }
+                    this.selectedPokerCardId = card.id;
                 }
-
-                // Обновляем UI (кнопки и подсветку выделения)
-                this.updatePlayersArea();
+                this.updatePlayerHand();
                 this.updateControlArea();
-                return;
-            }
-
-            // 🎯 ПОКЕР (старое поведение)
-            this.playCard(card.id);
-        };
-        cardDiv.style.cursor = 'pointer';
-        cardDiv.title = 'Нажмите чтобы походить';
-
-        return cardDiv;
+            };
+        }
+        return button;
     }
 
     canKozelBeat(attackCard, defendCard) {
@@ -942,7 +806,6 @@ class OnlinePokerGame {
     resetKozelSelection() {
         this.kozelSelectedIdxs = [];
         this.kozelSuitLock = null;
-        // key выставляется в updateControlArea (там же происходит сброс при смене фазы)
         // Чтобы UI не показывал старое выделение до прихода gameState.
         this.updatePlayersArea();
         this.updateControlArea();
@@ -964,32 +827,17 @@ class OnlinePokerGame {
         return this.myHand.reduce((sum, c) => sum + (c.isSixSpades ? 11 : (POINTS[c.rank] || 0)), 0) >= 41;
     }
 
-    isKozelComboBlocked() {
-        const attackCount = (this.gameState.cardsOnTable || []).filter(e => !e.trickComplete).length;
-        const isMyTurn = this.getCurrentPlayerIdx() === this.playerIdx;
-        if (attackCount === 0 && !isMyTurn) {
-            const opponentIdx = (this.playerIdx + 1) % 2;
-            const combos = this.gameState.playerCombos;
-            if (combos && (combos[opponentIdx]?.hammer || combos[opponentIdx]?.moscow)) return true;
-        }
-        return false;
-    }
-
     submitKozelCombo(comboType) {
-        if (this.isProcessing) return;
+        if (!this.canPlay() || this.gameState.gameType !== 'kozel') return;
         this.isProcessing = true;
-        this.playCardTimeout = setTimeout(() => {
-            this.isProcessing = false;
-        }, 5000);
         this.socket.emit('playCombo', {
             roomId: this.roomId,
-            playerIdx: this.playerIdx,
             comboType,
         });
     }
 
     submitKozelAttack() {
-        if (this.isProcessing) return;
+        if (!this.canPlay()) return;
         if (!Array.isArray(this.kozelSelectedIdxs) || this.kozelSelectedIdxs.length === 0) return;
 
         const cardIdxs = [...this.kozelSelectedIdxs];
@@ -998,7 +846,7 @@ class OnlinePokerGame {
     }
 
     submitKozelDefense(action = 'discard') {
-        if (this.isProcessing) return;
+        if (!this.canPlay()) return;
 
         const attackCount = (this.gameState.cardsOnTable || []).filter(e => !e.trickComplete).length;
         if (!Array.isArray(this.kozelSelectedIdxs) || this.kozelSelectedIdxs.length !== attackCount) return;
@@ -1046,226 +894,62 @@ class OnlinePokerGame {
         return dfs(0);
     }
 
-    showKozelDefenseChoiceModal({ attackCard, defendCard, canBeat, cardId }) {
-        // Защита только когда мы реально отвечаем (иначе кнопки будут бессмысленны)
-        const modalId = 'kozelDefenseChoiceModal';
-        const existing = document.getElementById(modalId);
-        if (existing) existing.remove();
-
-        const modal = document.createElement('div');
-        modal.className = 'joker-choice-modal'; // используем похожий стиль
-        modal.id = modalId;
-        modal.style.zIndex = '1000';
-
-        const attackText = attackCard ? `${attackCard.rank}${attackCard.suit}` : '-';
-        let defendText = '-';
-        if (defendCard) {
-            defendText = defendCard.isSixSpades ? '6♠🃏' : `${defendCard.rank}${defendCard.suit}`;
-        }
-
-        const buttonsHtml = canBeat
-            ? `
-                <button class="btn btn-primary" style="margin: 8px;" id="${modalId}-beat">Отбить</button>
-                <button class="btn btn-secondary" style="margin: 8px;" id="${modalId}-discard">Скинуть</button>
-              `
-            : `
-                <button class="btn btn-primary" style="margin: 8px;" id="${modalId}-discard">Скинуть</button>
-              `;
-
-        modal.innerHTML = `
-            <div class="joker-modal-content">
-                <div class="joker-title">🐐 Ответ на атаку</div>
-                <div class="joker-info">Атака: <strong>${attackText}</strong></div>
-                <div class="joker-info">Вы выбрали: <strong>${defendText}</strong></div>
-                <div class="joker-question" style="margin-top: 10px;">Что делаем?</div>
-                <div class="joker-options">${buttonsHtml}</div>
-            </div>
-        `;
-
-        document.body.appendChild(modal);
-
-        const beatBtn = document.getElementById(`${modalId}-beat`);
-        const discardBtn = document.getElementById(`${modalId}-discard`);
-
-        if (beatBtn) {
-            beatBtn.onclick = () => {
-                this.playCard(cardId, 'beat');
-                modal.remove();
-            };
-        }
-
-        if (discardBtn) {
-            discardBtn.onclick = () => {
-                this.playCard(cardId, 'discard');
-                modal.remove();
-            };
-        }
-
-        // Небольшая анимация как у джокера (если стили есть)
-        setTimeout(() => {
-            modal.style.opacity = '1';
-            modal.style.transform = 'translate(-50%, -50%) scale(1)';
-        }, 10);
-    }
-
     updateCardsOnTable() {
         const area = document.getElementById('cardsOnTable');
-        area.innerHTML = '';
-        area.style.display = '';
-        area.style.flexDirection = '';
-        area.style.alignItems = '';
-        area.style.flexWrap = '';
-        area.style.justifyContent = '';
-
-        if (!this.gameState.cardsOnTable || this.gameState.cardsOnTable.length === 0) {
-            const emptyMsg = document.createElement('div');
-            emptyMsg.style.gridColumn = '1 / -1';
-            emptyMsg.style.textAlign = 'center';
-            emptyMsg.style.color = 'rgba(255, 215, 0, 0.5)';
-            emptyMsg.style.fontSize = '0.9em';
-            emptyMsg.style.padding = '20px';
-            emptyMsg.textContent = '🃏 Карты будут здесь...';
-            area.appendChild(emptyMsg);
+        const entries = this.gameState.cardsOnTable || [];
+        area.replaceChildren();
+        if (!entries.length) return;
+        if (this.gameState.gameType !== 'kozel') {
+            entries.forEach((entry, order) => {
+                const node = this.createCardElement(entry, order);
+                node.className = 'played ' + this.seatPosition(entry.playerIdx)[0];
+                area.append(node);
+            });
             return;
         }
 
-        const trickComplete = this.gameState.cardsOnTable.some(e => e.trickComplete);
-
-        // Для козла показываем атаку и защиту раздельно
-        if (this.gameState.gameType === 'kozel' && this.gameState.cardsOnTable.length > 0) {
-            area.style.display = 'flex';
-            area.style.flexDirection = 'row';
-            area.style.alignItems = 'center';
-            area.style.flexWrap = 'wrap';
-            area.style.justifyContent = 'center';
-            const attackCards = this.gameState.cardsOnTable.filter(e => !e.isDefense);
-            const defenseCards = this.gameState.cardsOnTable.filter(e => e.isDefense);
-
-            const renderGroup = (entries, label) => {
-                if (entries.length === 0) return;
-                const group = document.createElement('div');
-                group.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:4px;';
-
-                const lbl = document.createElement('div');
-                lbl.style.cssText = 'font-size:0.75em;color:rgba(255,255,255,0.5);margin-bottom:2px;';
-                lbl.textContent = label;
-                group.appendChild(lbl);
-
-                const row = document.createElement('div');
-                row.style.cssText = 'display:flex;gap:6px;';
-                entries.forEach(({ playerIdx, card }) => {
-                    const div = this.createCardElement(card);
-                    if (trickComplete) div.style.opacity = '0.6';
-                    const player = this.gameState.players[playerIdx];
-                    const playerName = player.name.length > 8 ? player.name.substring(0, 8) + '…' : player.name;
-                    const badge = document.createElement('div');
-                    badge.className = `player-badge ${player.isDealer ? 'dealer' : ''}`;
-                    badge.innerHTML = `${player.isDealer ? '👑 ' : ''}${playerName}`;
-                    div.appendChild(badge);
-                    row.appendChild(div);
-                });
-                group.appendChild(row);
-                area.appendChild(group);
-            };
-
-            renderGroup(attackCards, 'атака');
-            if (defenseCards.length > 0) {
-                const sep = document.createElement('div');
-                sep.style.cssText = 'display:flex;align-items:center;color:rgba(255,255,255,0.3);font-size:1.2em;padding:0 4px;';
-                sep.textContent = '→';
-                area.appendChild(sep);
-                renderGroup(defenseCards, 'защита');
-            }
-
-            if (trickComplete && this.gameState.lastTrickWinner) {
-                const winner = document.createElement('div');
-                winner.style.cssText = 'font-size:0.8em;color:#4ecca3;grid-column:1/-1;text-align:center;margin-top:4px;';
-                winner.textContent = `✅ Взял: ${this.gameState.lastTrickWinner.name}`;
-                area.appendChild(winner);
-            }
-            return;
+        const piles = document.createElement('div');
+        piles.className = 'kozel-piles';
+        for (const [isDefense, label] of [[false, 'Атака'], [true, 'Защита']]) {
+            const cards = document.createElement('div');
+            cards.className = 'kozel-pile-cards';
+            entries.forEach((entry, order) => {
+                if (Boolean(entry.isDefense) !== isDefense) return;
+                const node = this.createCardElement(entry, order, label);
+                node.className = 'kozel-played';
+                cards.append(node);
+            });
+            if (!cards.children.length) continue;
+            const pile = document.createElement('div');
+            pile.className = 'kozel-pile';
+            pile.append(this.textElement('div', label, 'kozel-pile-label'), cards);
+            piles.append(pile);
         }
-
-        this.gameState.cardsOnTable.forEach(({ playerIdx, card }, index) => {
-            const div = this.createCardElement(card);
-
-            const player = this.gameState.players[playerIdx];
-            const isDealer = player.isDealer;
-            const isLastCard = index === this.gameState.cardsOnTable.length - 1;
-            const playerName = player.name.length > 10 ? player.name.substring(0, 10) + '...' : player.name;
-
-            const badge = document.createElement('div');
-            badge.className = `player-badge ${isDealer ? 'dealer' : ''} ${isLastCard ? 'active' : ''}`;
-            badge.innerHTML = `${isDealer ? '👑 ' : ''}${playerName}`;
-            div.appendChild(badge);
-
-            const order = document.createElement('div');
-            order.className = 'play-order';
-            order.textContent = index + 1;
-            div.appendChild(order);
-
-            div.title = `${player.name} походил ${card.isSixSpades ? '6♠🃏' : `${card.rank}${card.suit}`}\nПорядок: ${index + 1}\n${isDealer ? '👑 Дилер' : ''}`;
-
-            area.appendChild(div);
-        });
+        if (entries.some(entry => entry.trickComplete) && this.gameState.lastTrickWinner) {
+            piles.append(this.textElement('div', 'Взятку взял ' + this.gameState.lastTrickWinner.name, 'kozel-trick-winner'));
+        }
+        area.append(piles);
     }
 
-    // ✅ МЕТОД: Создание элемента карты
-    createCardElement(card) {
-        const cardDiv = document.createElement('div');
-        const cardClass = card.isSixSpades ? 'joker' :
-        card.suit === '♥' || card.suit === '♦' ? 'hearts' : 'spades';
-
-        cardDiv.className = `card-on-table ${cardClass}`;
-
-        const rank = card.isSixSpades ? '🃏' : card.rank;
-        const suit = card.isSixSpades ? '🃏' : card.suit;
-
-        cardDiv.innerHTML = `
-        <div class="card-corner card-corner-top">
-            <span class="card-rank">${rank}</span>
-            <span class="card-suit-small">${suit}</span>
-        </div>
-        <div class="card-center">${suit}</div>
-        <div class="card-corner card-corner-bottom">
-            <span class="card-rank">${rank}</span>
-            <span class="card-suit-small">${suit}</span>
-        </div>
-        `;
-
-        return cardDiv;
+    createCardElement({ playerIdx, card }, order, group = '') {
+        const player = this.gameState.players[playerIdx];
+        const node = document.createElement('div');
+        const details = [player.name, playingCardName(card), group, 'Порядок ' + (order + 1)];
+        if (player.isDealer) details.push('Дилер');
+        if (card.jokerPower) details.push(card.jokerPower === 'high' ? 'Старший джокер' : 'Младший джокер');
+        node.title = details.filter(Boolean).join(' · ');
+        node.setAttribute('role', 'img');
+        node.setAttribute('aria-label', node.title);
+        node.append(createPlayingCard(card));
+        return node;
     }
 
     getCurrentPlayerIdx() {
-        if (!this.gameState) {
-            console.log('❌ gameState is null');
-            return null;
-        }
-        if (this.gameState.gameType === 'kozel') {
-            return this.gameState.currentPlayer;
-        }
-
-        // ✅ ФАЗА ТОРГОВЛИ
-        if (this.gameState.gameState === 'bidding') {
-            const idx = this.gameState.currentPlayer !== undefined ? this.gameState.currentPlayer : null;
-            console.log('📢 bidding currentPlayer:', idx);
-            return idx;
-        }
-
-        // ✅ ФАЗА РОЗЫГРЫША
-        if (this.gameState.gameState === 'playing') {
-            const cardsPlayed = this.gameState.cardsOnTable ? this.gameState.cardsOnTable.length : 0;
-            const currentPlayerIdx = (this.gameState.trickLeader + cardsPlayed) % this.gameState.players.length;
-            console.log('🎴 playing currentPlayerIdx:', {
-                trickLeader: this.gameState.trickLeader,
-                cardsPlayed: cardsPlayed,
-                playersLength: this.gameState.players.length,
-                result: currentPlayerIdx
-            });
-            return currentPlayerIdx;
-        }
-
-        return null;
+        const state = this.gameState;
+        if (!state) return null;
+        if (state.gameType === 'kozel' || state.gameState === 'bidding') return state.currentPlayer ?? null;
+        if (state.gameState !== 'playing') return null;
+        return (state.trickLeader + (state.cardsOnTable?.length || 0)) % state.players.length;
     }
 
     getValidClientIndices() {
@@ -1347,41 +1031,58 @@ class OnlinePokerGame {
         return this.myHand.map((_, i) => i);
     }
 
+    createKozelRoundSummary(round) {
+        const summary = document.createElement('div');
+        summary.className = 'kozel-summary';
+        const table = document.createElement('table');
+        summary.append(this.textElement('h3', 'Итоги кона'), table);
+        const addRow = (label, values) => {
+            const row = document.createElement('tr');
+            const heading = this.textElement('th', label);
+            heading.scope = 'row';
+            row.appendChild(heading);
+            values.forEach(value => row.appendChild(this.textElement('td', value)));
+            table.appendChild(row);
+        };
+        addRow('Игрок', round.playerNames);
+        addRow('Очки', round.roundPoints);
+        addRow('Штраф', round.penalties.map(n => n > 0 ? '+' + n : '0'));
+        addRow('Всего', round.totalPenalties.map(n => n + ' / 12'));
+        if (round.isEggs) summary.appendChild(this.textElement('p', 'Яйца · штраф следующего кона ×2'));
+        return summary;
+    }
+
     updateControlArea() {
+        if (!this.gameState) return;
+        if (this.gameState.gameState === 'finished') {
+            this.showResults();
+            return;
+        }
         const area = document.getElementById('controlArea');
-        area.innerHTML = '';
+        area.replaceChildren();
         if (this.gameState.gameType === 'kozel') {
             const currentPlayerIdx = this.getCurrentPlayerIdx();
             const isMyTurn = currentPlayerIdx === this.playerIdx;
-            const isFinished = this.gameState.gameState === 'finished';
             // Считаем только живые карты (не из lastTrick)
             const activeCards = (this.gameState.cardsOnTable || []).filter(e => !e.trickComplete);
             const attackCount = activeCards.length;
             const trickJustComplete = attackCount === 0 && (this.gameState.cardsOnTable || []).some(e => e.trickComplete);
             const phase = attackCount === 0 ? 'attack' : 'defense';
-            const key = `${this.gameState.gameState}:${attackCount}:${phase}`;
-
-            // Сбрасываем выделение при смене фазы/хода
-            if (this._kozelSelectionKey !== key) {
-                this.kozelSelectedIdxs = [];
-                this.kozelSuitLock = null;
-                this._kozelSelectionKey = key;
-            }
+            this.syncHandSelection();
 
             // Пауза 2 секунды после завершения взятки перед следующим ходом
             if (trickJustComplete) {
                 // Уникальный ключ взятки — чтобы не перезапускать таймер при повторных рендерах
-                const trickKey = (this.gameState.cardsOnTable || [])
-                    .filter(e => e.trickComplete)
-                    .map(e => `${e.card.rank}${e.card.suit}`)
-                    .join(',');
+                const trickKey = this.kozelCompletedTrickKey();
 
                 if (this._kozelPausedTrickKey !== trickKey) {
                     // Новая завершённая взятка — запускаем таймер один раз
                     this._kozelPausedTrickKey = trickKey;
                     this._kozelPauseExpired = false;
                     setTimeout(() => {
+                        if (this._kozelPausedTrickKey !== trickKey) return;
                         this._kozelPauseExpired = true;
+                        this.updatePlayerHand();
                         this.updateControlArea();
                     }, 2000);
                 }
@@ -1389,7 +1090,8 @@ class OnlinePokerGame {
                 if (!this._kozelPauseExpired) {
                     const msg = document.createElement('div');
                     msg.className = 'message';
-                    msg.textContent = '⏳ Следующий ход через мгновение...';
+                    const winner = this.gameState.lastTrickWinner;
+                    msg.textContent = winner ? 'Взятку забирает ' + winner.name : 'Взятка завершена';
                     area.appendChild(msg);
                     return;
                 }
@@ -1399,710 +1101,246 @@ class OnlinePokerGame {
                 this._kozelPauseExpired = false;
             }
 
-            if (isFinished) {
-                const msg = document.createElement('div');
-                msg.className = 'message success';
-                msg.textContent = '🏁 Партия в Козла завершена';
-                area.appendChild(msg);
-                return;
-            }
-
-            // Экран итогов кона
-            if (this.gameState.gameState === 'roundEnd' && this.gameState.roundSummary) {
-                const s = this.gameState.roundSummary;
-                const names = s.playerNames;
-                const PENALTY_LABELS = { 0: '0 штрафов', 2: '+2 яйца', 4: '+4 яйца', 6: '+6 яиц' };
-
-                let html = `<div style="text-align:center;padding:8px 0;">`;
-                html += `<div style="font-size:1.1em;font-weight:bold;margin-bottom:12px;color:#4ecca3;">📊 Итоги кона</div>`;
-                html += `<table style="width:100%;border-collapse:collapse;font-size:0.9em;">`;
-                html += `<tr style="color:rgba(255,255,255,0.6);">
-                    <th style="text-align:left;padding:4px 8px;"></th>
-                    <th style="padding:4px 8px;">${names[0]}</th>
-                    <th style="padding:4px 8px;">${names[1]}</th>
-                </tr>`;
-                html += `<tr>
-                    <td style="padding:4px 8px;color:rgba(255,255,255,0.6);">Очков собрано</td>
-                    <td style="text-align:center;padding:4px 8px;font-weight:bold;">${s.roundPoints[0]}</td>
-                    <td style="text-align:center;padding:4px 8px;font-weight:bold;">${s.roundPoints[1]}</td>
-                </tr>`;
-                html += `<tr>
-                    <td style="padding:4px 8px;color:rgba(255,255,255,0.6);">Штраф за кон</td>
-                    <td style="text-align:center;padding:4px 8px;color:${s.penalties[0] > 0 ? '#ff6b6b' : '#4ecca3'};">
-                        ${s.penalties[0] > 0 ? '+' + s.penalties[0] : '0'}
-                    </td>
-                    <td style="text-align:center;padding:4px 8px;color:${s.penalties[1] > 0 ? '#ff6b6b' : '#4ecca3'};">
-                        ${s.penalties[1] > 0 ? '+' + s.penalties[1] : '0'}
-                    </td>
-                </tr>`;
-                html += `<tr style="border-top:1px solid rgba(255,255,255,0.2);">
-                    <td style="padding:6px 8px;color:rgba(255,255,255,0.6);">Всего яиц</td>
-                    <td style="text-align:center;padding:6px 8px;font-size:1.1em;font-weight:bold;color:${s.totalPenalties[0] >= 12 ? '#ff6b6b' : '#fff'};">
-                        ${s.totalPenalties[0]} / 12
-                    </td>
-                    <td style="text-align:center;padding:6px 8px;font-size:1.1em;font-weight:bold;color:${s.totalPenalties[1] >= 12 ? '#ff6b6b' : '#fff'};">
-                        ${s.totalPenalties[1]} / 12
-                    </td>
-                </tr>`;
-                html += `</table>`;
-                if (s.isEggs) {
-                    html += `<div style="margin-top:10px;color:#ffd700;font-weight:bold;">🥚 Яйца! Следующий кон ×2</div>`;
-                }
-                html += `</div>`;
-
-                const summary = document.createElement('div');
-                summary.innerHTML = html;
-                area.appendChild(summary);
-
-                const btn = document.createElement('button');
-                btn.className = 'btn btn-primary';
-                btn.style.marginTop = '12px';
-                btn.textContent = '▶ Следующий кон';
-                btn.onclick = () => {
-                    this.socket.emit('kozelContinue', { roomId: this.roomId, playerIdx: this.playerIdx });
-                };
+            const button = (text, onClick, secondary = false, disabled = false) => {
+                const btn = this.textElement('button', text, 'btn ' + (secondary ? 'btn-secondary' : 'btn-primary'));
+                btn.type = 'button';
+                btn.onclick = onClick;
+                btn.disabled = disabled;
                 area.appendChild(btn);
+            };
+            if (this.gameState.gameState === 'roundEnd' && this.gameState.roundSummary) {
+                area.appendChild(this.createKozelRoundSummary(this.gameState.roundSummary));
+                button('Следующий кон', () => {
+                    if (!this.canAct() || this.gameState?.gameState !== 'roundEnd') return;
+                    this.isProcessing = true;
+                    this.socket.emit('kozelContinue', { roomId: this.roomId });
+                });
                 return;
             }
 
-            if (!isMyTurn) {
-                const msg = document.createElement('div');
-                msg.className = 'message';
-                msg.textContent = `⏳ ${this.gameState.players[currentPlayerIdx]?.name || 'Соперник'} ходит...`;
-                area.appendChild(msg);
-
-                // Показываем кнопки комбинаций, если они есть и не заблокированы приоритетом
-                if (!this.isKozelComboBlocked()) {
-                    const hasHammer = this.clientHasHammer();
-                    const hasMoscow = this.clientHasMoscow();
-                    if (hasHammer || hasMoscow) {
-                        const comboRow = document.createElement('div');
-                        comboRow.style.marginTop = '10px';
-                        if (hasHammer) {
-                            const btn = document.createElement('button');
-                            btn.className = 'btn btn-primary';
-                            btn.textContent = '🔨 Сходить молотку';
-                            btn.onclick = () => this.submitKozelCombo('hammer');
-                            comboRow.appendChild(btn);
-                        }
-                        if (hasMoscow) {
-                            const btn = document.createElement('button');
-                            btn.className = 'btn btn-primary';
-                            btn.style.marginLeft = hasHammer ? '8px' : '';
-                            btn.textContent = '🏙️ Сходить москву';
-                            btn.onclick = () => this.submitKozelCombo('moscow');
-                            comboRow.appendChild(btn);
-                        }
-                        area.appendChild(comboRow);
-                    }
-                }
-                return;
+            const selected = this.kozelSelectedIdxs.length;
+            if (isMyTurn && phase === 'attack') {
+                const hint = this.kozelSuitLock ? 'Масть атаки ' + this.kozelSuitLock : 'Выберите карты одной масти';
+                area.appendChild(this.textElement('span', hint, 'move-hint'));
+                button(selected ? `Ходить · ${countLabel(selected, 'карта', 'карты', 'карт')}` : 'Ходить', () => this.submitKozelAttack(), false, !selected);
+            } else if (isMyTurn && selected === attackCount) {
+                const canBeat = this.canKozelBeatAllFromSelection();
+                if (canBeat) button('Отбить', () => this.submitKozelDefense('beat'));
+                button('Скинуть', () => this.submitKozelDefense('discard'), canBeat);
+            } else if (isMyTurn) {
+                area.appendChild(this.textElement('span', `Выберите для защиты · ${selected} / ${attackCount}`, 'move-hint'));
             }
-
-            // ПОЛЬЗОВАТЕЛЬ СВОЙ ХОД
-            if (phase === 'attack') {
-                const selectedCount = this.kozelSelectedIdxs.length;
-                const suitText = this.kozelSuitLock ? ` (масть: ${this.kozelSuitLock})` : '';
-
-                area.innerHTML = `
-                    <div class="message success">
-                        🐐 Выберите ${selectedCount > 0 ? `ещё/карт: ${selectedCount}` : 'карту(ы)'} одной масти${suitText}
-                    </div>
-                `;
-
-                const controls = document.createElement('div');
-                controls.style.marginTop = '10px';
-
-                if (selectedCount > 0) {
-                    const btn = document.createElement('button');
-                    btn.className = 'btn btn-primary';
-                    btn.textContent = `🃏 Ходить ${selectedCount} карт(ой)`;
-                    btn.onclick = () => this.submitKozelAttack();
-                    controls.appendChild(btn);
-                } else {
-                    const btn = document.createElement('button');
-                    btn.className = 'btn btn-primary';
-                    btn.textContent = '🃏 Выберите карты для атаки';
-                    btn.classList.add('disabled');
-                    controls.appendChild(btn);
-                }
-
-                const btnClear = document.createElement('button');
-                btnClear.className = 'btn btn-secondary';
-                btnClear.style.marginLeft = '8px';
-                btnClear.textContent = 'Очистить выбор';
-                btnClear.onclick = () => this.resetKozelSelection();
-                controls.appendChild(btnClear);
-
-                // Кнопки комбинаций в свой ход (молотка/москва — играть вместо обычного хода)
-                const hasHammer = this.clientHasHammer();
-                const hasMoscow = this.clientHasMoscow();
-                if (hasHammer || hasMoscow) {
-                    const sep = document.createElement('span');
-                    sep.style.margin = '0 8px';
-                    sep.textContent = '|';
-                    controls.appendChild(sep);
-                    if (hasHammer) {
-                        const btn = document.createElement('button');
-                        btn.className = 'btn btn-primary';
-                        btn.textContent = '🔨 Молотка!';
-                        btn.onclick = () => this.submitKozelCombo('hammer');
-                        controls.appendChild(btn);
-                    }
-                    if (hasMoscow) {
-                        const btn = document.createElement('button');
-                        btn.className = 'btn btn-primary';
-                        btn.style.marginLeft = '8px';
-                        btn.textContent = '🏙️ Москва!';
-                        btn.onclick = () => this.submitKozelCombo('moscow');
-                        controls.appendChild(btn);
-                    }
-                }
-
-                area.appendChild(controls);
-                return;
-            }
-
-            // phase === 'defense'
-            const requiredCount = attackCount;
-            const selectedCount = this.kozelSelectedIdxs.length;
-
-            if (selectedCount < requiredCount) {
-                const msg = document.createElement('div');
-                msg.className = 'message warning';
-                msg.textContent = `🐐 Выберите ровно ${requiredCount} карт для отбития`;
-                area.appendChild(msg);
-
-                // Комбинации доступны и в фазе защиты (если ещё не выбрали карты)
-                const hasHammerE = this.clientHasHammer();
-                const hasMoscowE = this.clientHasMoscow();
-                if (hasHammerE || hasMoscowE) {
-                    const comboRow = document.createElement('div');
-                    comboRow.style.marginTop = '8px';
-                    if (hasHammerE) {
-                        const btn = document.createElement('button');
-                        btn.className = 'btn btn-primary';
-                        btn.textContent = '🔨 Молотка!';
-                        btn.onclick = () => this.submitKozelCombo('hammer');
-                        comboRow.appendChild(btn);
-                    }
-                    if (hasMoscowE) {
-                        const btn = document.createElement('button');
-                        btn.className = 'btn btn-primary';
-                        btn.style.marginLeft = hasHammerE ? '8px' : '';
-                        btn.textContent = '🏙️ Москва!';
-                        btn.onclick = () => this.submitKozelCombo('moscow');
-                        comboRow.appendChild(btn);
-                    }
-                    area.appendChild(comboRow);
-                }
-                return;
-            }
-
-            // selectedCount === requiredCount
-            const canBeatAll = this.canKozelBeatAllFromSelection();
-
-            area.innerHTML = `
-                <div class="message success">
-                    🐐 Выберите действие для отбития: ${selectedCount}/${requiredCount}
-                </div>
-            `;
-
-            const controls = document.createElement('div');
-            controls.style.marginTop = '10px';
-
-            if (canBeatAll) {
-                const btnBeat = document.createElement('button');
-                btnBeat.className = 'btn btn-primary';
-                btnBeat.textContent = '🛡️ Отбить';
-                btnBeat.onclick = () => this.submitKozelDefense('beat');
-                controls.appendChild(btnBeat);
-
-                const btnDiscard = document.createElement('button');
-                btnDiscard.className = 'btn btn-secondary';
-                btnDiscard.style.marginLeft = '8px';
-                btnDiscard.textContent = '⤵️ Скинуть';
-                btnDiscard.onclick = () => this.submitKozelDefense('discard');
-                controls.appendChild(btnDiscard);
-            } else {
-                const btnDiscard = document.createElement('button');
-                btnDiscard.className = 'btn btn-primary';
-                btnDiscard.textContent = '⤵️ Скинуть';
-                btnDiscard.onclick = () => this.submitKozelDefense('discard');
-                controls.appendChild(btnDiscard);
-            }
-
-            const btnClear = document.createElement('button');
-            btnClear.className = 'btn btn-secondary';
-            btnClear.style.marginLeft = '8px';
-            btnClear.textContent = 'Очистить выбор';
-            btnClear.onclick = () => this.resetKozelSelection();
-            controls.appendChild(btnClear);
-
-            // Кнопки комбинаций в фазе защиты (можно переходить вместо защиты)
-            const hasHammerD = this.clientHasHammer();
-            const hasMoscowD = this.clientHasMoscow();
-            if (hasHammerD || hasMoscowD) {
-                const sep = document.createElement('span');
-                sep.style.margin = '0 8px';
-                sep.textContent = '|';
-                controls.appendChild(sep);
-                if (hasHammerD) {
-                    const btn = document.createElement('button');
-                    btn.className = 'btn btn-primary';
-                    btn.textContent = '🔨 Молотка!';
-                    btn.onclick = () => this.submitKozelCombo('hammer');
-                    controls.appendChild(btn);
-                }
-                if (hasMoscowD) {
-                    const btn = document.createElement('button');
-                    btn.className = 'btn btn-primary';
-                    btn.style.marginLeft = '8px';
-                    btn.textContent = '🏙️ Москва!';
-                    btn.onclick = () => this.submitKozelCombo('moscow');
-                    controls.appendChild(btn);
-                }
-            }
-
-            area.appendChild(controls);
-            return;
-        }
-
-        // ✅ Если ждём выбор джокера — показываем статус
-        if (this.gameState.waitingForJokerChoice) {
-            const msg = document.createElement('div');
-            msg.className = 'message warning';
-            msg.textContent = '🃏 Ожидание выбора силы джокера...';
-            area.appendChild(msg);
-            return;
-        }
-
-        if (this.gameState.gameState === 'finished') {
-            this.showResults();
-            return;
-        }
-
-        // updateControlArea():
-        if (this.gameState.jokerCondition) {
-            const { suit, cardType } = this.gameState.jokerCondition;
-            const conditionText = cardType === 'high' ? 'Старшие' : 'Младшие';
-            const conditionBar = document.getElementById('jokerConditionBar');
-            if (conditionBar) {
-                conditionBar.textContent = `🃏 Джокер: ${suit} ${conditionText} карты`;
-                conditionBar.classList.remove('hidden');
-            }
-        }
-
-        // В updateControlArea(), после проверки jokerCondition:
-        if (this.gameState.jokerCondition && this.gameState.jokerPlayerIdx !== this.playerIdx) {
-            const { suit, cardType } = this.gameState.jokerCondition;
-            const suitCards = this.myHand.filter(c => c.suit === suit && !c.isSixSpades);
-
-            if (suitCards.length > 0) {
-                let requiredCard;
-                if (cardType === 'high') {
-                    requiredCard = suitCards.reduce((max, c) => c.value > max.value ? c : max);
-                } else {
-                    requiredCard = suitCards.reduce((min, c) => c.value < min.value ? c : min);
-                }
-
-                const msgDiv = document.createElement('div');
-                msgDiv.className = 'message warning';
-                msgDiv.innerHTML = `🃏 Джокер требует: <strong>${requiredCard.rank}${requiredCard.suit}</strong> (единственная ${cardType === 'high' ? 'старшая' : 'младшая'} карта)`;
-                area.appendChild(msgDiv);
-            }
-        }
-
-        const mode = this.gameState.mode;
-        const isBlind = mode === '👁️ Слепая';
-        const isBidding = this.gameState.gameState === 'bidding';
-
-        // ✅ ПРАВИЛЬНОЕ ОПРЕДЕЛЕНИЕ ЧЕЙ ХОД
-        const currentPlayerIdx = this.getCurrentPlayerIdx();
-        const isMyTurn = currentPlayerIdx === this.playerIdx;
-
-        // ✅ В СЛЕПОЙ — ПРОВЕРЯЕМ СДЕЛАЛИ ЛИ МЫ СТАВКУ
-        const myPlayerData = this.gameState.players[this.playerIdx];
-        const hasMadeBid = myPlayerData?.hasBid || false;
-
-        // ✅ ПОКАЗЫВАЕМ ТОРГОВЛЮ ПЕРВОЙ (даже если рука пустая в Слепой!)
-        if (isBidding && isMyTurn) {
-            console.log('📢 Показываем торговлю');
-            this.showBiddingInterface(area);
-            return;
-        }
-
-        // ✅ ПРОВЕРКА НАЛИЧИЯ РУКИ (только если не торговля)
-        if (!this.myHand || this.myHand.length === 0) {
-            const msgDiv = document.createElement('div');
-            msgDiv.className = 'message';
-
-            if (isBlind && !hasMadeBid) {
-                msgDiv.textContent = '👁️ СЛЕПАЯ — сделайте ставку чтобы увидеть карты!';
-            } else {
-                msgDiv.textContent = '⏳ Ожидание карт...';
-            }
-
-            area.appendChild(msgDiv);
-            console.log('⚠️ myHand пустой!');
-            return;
-        }
-
-        // ✅ В СЛЕПОЙ — СКРЫВАЕМ КАРТЫ ДО СТАВКИ
-        if (isBlind && !hasMadeBid) {
-            const msgDiv = document.createElement('div');
-            msgDiv.className = 'message warning';
-            msgDiv.innerHTML = `👁️ СЛЕПАЯ — карты скрыты!<br>Сделайте ставку чтобы увидеть свои карты`;
-            area.appendChild(msgDiv);
-        } else if (isBlind && this.myHand && this.myHand.length > 0) {
-            const msgDiv = document.createElement('div');
-            msgDiv.className = 'message warning';
-            msgDiv.innerHTML = `👁️ СЛЕПАЯ — карты скрыты!<br>У вас карт: ${this.myHand.length}`;
-            area.appendChild(msgDiv);
-        }
-
-        // ✅ ТОРГОВЛЯ
-        if (isBidding && isMyTurn) {
-            console.log('📢 Показываем торговлю');
-            this.showBiddingInterface(area);
-            return;
-        }
-
-        // ✅ РОЗЫГРЫШ
-        if (this.gameState.gameState === 'playing') {
-            if (isMyTurn) {
-                console.log('🎴 Мой ход!');
-                this.showPlayHints(area);
-            } else {
-                const msg = document.createElement('div');
-                msg.className = 'message';
-                const currentPlayer = this.gameState.players[currentPlayerIdx];
-                msg.textContent = `⏳ ${currentPlayer?.name || '...'} ходит...`;
-                area.appendChild(msg);
+            if (isMyTurn && selected) button('Очистить выбор', () => this.resetKozelSelection(), true);
+            if (!this.gameState.comboBlocked) {
+                if (this.clientHasHammer()) button('Молотка', () => this.submitKozelCombo('hammer'), true);
+                if (this.clientHasMoscow()) button('Москва', () => this.submitKozelCombo('moscow'), true);
             }
             return;
         }
 
-        // ✅ ОЖИДАНИЕ ТОРГОВЛИ
-        if (isBidding) {
-            const msg = document.createElement('div');
-            msg.className = 'message';
-            const currentPlayer = this.gameState.players[this.gameState.currentPlayer];
-            msg.textContent = `⏳ ${currentPlayer?.name || '...'} делает заявку...`;
-            area.appendChild(msg);
-            return;
+        const state = this.gameState;
+        const myTurn = this.getCurrentPlayerIdx() === this.playerIdx;
+        if (state.trickCompleted || state.waitingForJokerChoice || state.gamePaused) return;
+        if (state.jokerCondition) {
+            const { suit, cardType } = state.jokerCondition;
+            const strength = cardType === 'high' ? 'старшую' : 'младшую';
+            area.appendChild(this.textElement('div', `Джокер требует ${strength} карту ${suit}`, 'message'));
         }
-
-        // ✅ ПО УМОЛЧАНИЮ
-        const msg = document.createElement('div');
-        msg.className = 'message success';
-        msg.textContent = `🎴 РОЗЫГРЫШ! Следите за ходом...`;
-        area.appendChild(msg);
+        if (state.gameState === 'bidding') {
+            if (myTurn) this.showBiddingInterface(area);
+        } else if (myTurn && state.gameState === 'playing') {
+            this.showPlayHints(area);
+        }
     }
 
     showBiddingInterface(area) {
-        const isDealer = this.gameState.players[this.playerIdx].isDealer;
-
-        const bidContainer = document.createElement('div');
-        bidContainer.className = 'bid-container';
-
-        const bidTitle = document.createElement('div');
-        bidTitle.className = 'bid-title';
-        bidTitle.textContent = '📢 Сделайте заявку на взятки:';
-        bidContainer.appendChild(bidTitle);
-
-        if (isDealer) {
-            const totalBid = this.gameState.players.filter(p => p.bid !== null).reduce((sum, p) => sum + p.bid, 0);
-            const forbidden = this.gameState.cardsPerRound - totalBid;
-            const warnDiv = document.createElement('div');
-            warnDiv.className = 'message warning';
-            warnDiv.style.fontSize = '0.9rem';
-            warnDiv.style.padding = '8px 12px';
-            warnDiv.style.margin = '0 0 12px 0';
-            warnDiv.textContent = `⚠️ Нельзя называть ${forbidden}`;
-            bidContainer.appendChild(warnDiv);
+        const state = this.gameState;
+        const dealer = state.players[this.playerIdx].isDealer;
+        const total = state.players.reduce((sum, player) => sum + (player.hasBid ? player.bid : 0), 0);
+        const forbidden = dealer ? state.cardsPerRound - total : null;
+        const group = this.textElement('div', '', 'bid-container');
+        group.append(this.textElement('div', 'Сколько взяток возьмёте?', 'bid-title'));
+        if (forbidden !== null && forbidden >= 0 && forbidden <= state.cardsPerRound) {
+            group.append(this.textElement('div', `Сдающему нельзя заказать ${forbidden}`, 'move-hint'));
         }
-
-        const bidDiv = document.createElement('div');
-        bidDiv.className = 'bid-options';
-
-        for (let i = 0; i <= this.gameState.cardsPerRound; i++) {
-            const btn = document.createElement('div');
-            btn.className = 'bid-option';
-            btn.textContent = i;
-
-            const isDealer = this.gameState.players[this.playerIdx].isDealer;
-            if (isDealer) {
-                const totalBid = this.gameState.players.filter(p => p.bid !== null).reduce((sum, p) => sum + p.bid, 0);
-                if (i === this.gameState.cardsPerRound - totalBid) {
-                    btn.classList.add('disabled');
-                } else {
-                    btn.onclick = () => this.makeBid(i);
-                }
-            } else {
-                btn.onclick = () => this.makeBid(i);
+        const options = this.textElement('div', '', 'bid-options');
+        for (let bid = 0; bid <= state.cardsPerRound; bid++) {
+            const button = this.textElement('button', bid, 'bid-option');
+            button.type = 'button';
+            button.setAttribute('aria-label', 'Заявка ' + bid);
+            button.disabled = bid === forbidden || !this.canAct();
+            if (!button.disabled) {
+                button.onclick = () => { if (state === this.gameState) this.makeBid(bid); };
             }
-
-            bidDiv.appendChild(btn);
+            options.append(button);
         }
-
-        bidContainer.appendChild(bidDiv);
-        area.appendChild(bidContainer);
+        group.append(options);
+        area.append(group);
     }
 
     showPlayHints(area) {
-        const currentPlayerIdx = this.getCurrentPlayerIdx();
-        if (currentPlayerIdx !== this.playerIdx) return;
-
-        const mode = this.gameState.mode;
-        let ruleText = '🎴 ПЕРВЫЙ ХОД — ЛЮБАЯ КАРТА!';
-
-        // ✅ СПЕЦИАЛЬНЫЕ ПОДСКАЗКИ ДЛЯ РЕЖИМОВ
-        if (mode === '😈 Мизер') {
-            ruleText = '😈 МИЗЕР! Старайтесь НЕ брать взятки!';
-        } else if (mode === '🔥 Хапки') {
-            ruleText = '🔥 ХАПКИ! Берите как можно больше взяток! (+20 за каждую)';
+        const state = this.gameState;
+        if (this.getCurrentPlayerIdx() !== this.playerIdx) return;
+        const legal = this.legalHandIndices();
+        const card = this.myHand.find(c => c.id === this.selectedPokerCardId);
+        let hint = 'Выберите карту для первого хода';
+        if (state.leadSuit) {
+            const suited = legal.some(index => this.myHand[index].suit === state.leadSuit && !this.myHand[index].isSixSpades);
+            const trump = legal.some(index => this.myHand[index].suit === state.trumpSuit && !this.myHand[index].isSixSpades);
+            if (suited) hint = 'Масть хода — ' + SUIT_NAMES[state.leadSuit].toLowerCase();
+            else if (trump && !state.jokerCondition) hint = 'Ходите козырем — ' + SUIT_NAMES[state.trumpSuit].toLowerCase();
+            else hint = 'Можно сбросить любую карту';
+        } else if (state.mode === '😈 Мизер') {
+            hint = 'Мизер · Старайтесь не брать взятки';
+        } else if (state.mode === '🔥 Хапки') {
+            hint = 'Хапки · Каждая взятка приносит 20 очков';
         }
-
-        const cardsOnTableCount = this.gameState.cardsOnTable ? this.gameState.cardsOnTable.length : 0;
-        if (cardsOnTableCount > 0 && this.gameState.leadSuit) {
-            const sameSuitCards = this.myHand.filter(card => card.suit === this.gameState.leadSuit && !card.isSixSpades);
-
-            if (sameSuitCards.length > 0) {
-                ruleText = mode === '😈 Мизер'
-                    ? `😈 МИЗЕР! ОБЯЗАН ходить в ${this.gameState.leadSuit}! (или 🃏)`
-                    : `🎴 ОБЯЗАН ходить в ${this.gameState.leadSuit}! (или 🃏)`;
-            } else if (mode !== '🃏 Бескозырка' && this.gameState.trumpSuit) {
-                const trumpCards = this.myHand.filter(card => card.suit === this.gameState.trumpSuit && !card.isSixSpades);
-                if (trumpCards.length > 0) {
-                    ruleText = mode === '😈 Мизер'
-                        ? `😈 МИЗЕР! Нет ${this.gameState.leadSuit} — ОБЯЗАН бить ${this.gameState.trumpSuit}! (или 🃏)`
-                        : `🎴 Нет ${this.gameState.leadSuit} — ОБЯЗАН бить ${this.gameState.trumpSuit}! (или 🃏)`;
-                } else {
-                    ruleText = mode === '😈 Мизер'
-                        ? `😈 МИЗЕР! Нет масти и козырей — СБРАСЫВАЙТЕ ЛЮБУЮ (мелкую)!`
-                        : `🎴 Нет ${this.gameState.leadSuit} и козырей — СБРАСЫВАЙТЕ ЛЮБУЮ!`;
+        area.append(this.textElement('span', hint, 'move-hint'));
+        const button = this.textElement('button', card ? 'Сыграть ' + card.rank + card.suit : 'Сыграть карту', 'btn btn-primary action');
+        button.type = 'button';
+        button.disabled = !card || !legal.some(index => this.myHand[index].id === card.id);
+        const arrow = this.textElement('span', '→', 'arrow action-arrow');
+        arrow.setAttribute('aria-hidden', 'true');
+        button.append(arrow);
+        if (!button.disabled) {
+            button.onclick = () => {
+                if (state === this.gameState && this.selectedPokerCardId === card.id &&
+                    this.legalHandIndices().some(index => this.myHand[index].id === card.id)) {
+                    this.playCard(card.id);
                 }
-            } else {
-                ruleText = mode === '😈 Мизер'
-                    ? `😈 МИЗЕР! Нет ${this.gameState.leadSuit} — СБРАСЫВАЙТЕ ЛЮБУЮ (мелкую)!`
-                    : `🎴 Нет ${this.gameState.leadSuit} — СБРАСЫВАЙТЕ ЛЮБУЮ!`;
-            }
+            };
         }
-
-        const ruleDiv = document.createElement('div');
-        ruleDiv.className = 'message success';
-        ruleDiv.style.marginTop = '15px';
-        ruleDiv.textContent = `🔔 ВАШ ХОД! ${ruleText}`;
-        area.appendChild(ruleDiv);
+        area.append(button);
     }
 
     showResults() {
-        this.showScreen('resultsScreen');
+        if (document.getElementById('resultsScreen').classList.contains('active')) return;
         const leaderboard = document.getElementById('leaderboard');
         const isKozel = this.gameState?.gameType === 'kozel';
-        leaderboard.innerHTML = `<h2 style="color: #4ecca3; margin-bottom: 20px;">${isKozel ? '🐐 Итог по штрафам:' : '📊 Итоговые результаты:'}</h2>`;
+        document.getElementById('resultsTitle').textContent = isKozel ? 'Партия завершена' : 'Кампания завершена';
+        const heading = this.textElement('h2', isKozel ? 'Штрафные очки' : 'Итоговый счёт');
+        leaderboard.replaceChildren(heading);
         const sortedPlayers = [...this.gameState.players].sort((a, b) => isKozel ? a.penalties - b.penalties : b.score - a.score);
-        const medals = ['🥇', '🥈', '🥉'];
         sortedPlayers.forEach((player, idx) => {
             const div = document.createElement('div');
             div.className = 'leaderboard-item';
             if (idx === 0) div.classList.add('winner');
-            const medal = medals[idx] || '  ';
             const scoreText = isKozel
                 ? `${player.penalties ?? 0} штрафных`
                 : `${player.score} очков`;
-            div.innerHTML = `<span style="font-size: 1.3em;">${medal}</span> ${idx + 1}. ${player.name} — <strong style="color: #4ecca3;">${scoreText}</strong>`;
+            const score = this.textElement('strong', scoreText);
+            div.append(`${idx + 1}. ${player.name} — `, score);
             leaderboard.appendChild(div);
         });
+        this.showScreen('resultsScreen');
     }
 
     // ✅ МЕТОД: Показать модальное окно выбора силы джокера
     showJokerChoiceModal(card, trickNumber, isFirstCard = false) {
-        this.isProcessing = true;
-
-        const modal = document.createElement('div');
+        const modal = document.createElement('dialog');
         modal.className = 'joker-choice-modal';
         modal.id = 'jokerChoiceModal';
+        modal.setAttribute('aria-labelledby', 'jokerChoiceTitle');
+        // The game is waiting for this choice before it can accept the next play.
+        modal.oncancel = event => event.preventDefault();
+        const title = this.textElement('h2', 'Ход джокером', 'joker-title');
+        title.id = 'jokerChoiceTitle';
+        modal.append(this.textElement('span', card.rank + card.suit, 'joker-card'), title,
+            this.textElement('div', 'Взятка ' + trickNumber, 'joker-question'));
 
-        // ✅ Выбор масти (только первый ход)
-        const suitSelection = isFirstCard ? `
-    <div class="joker-suit-selection">
-        <div class="joker-suit-title">🎨 Выберите масть:</div>
-        <div class="joker-suits">
-            <button class="joker-suit-btn" data-suit="♠">♠</button>
-            <button class="joker-suit-btn" data-suit="♥">♥</button>
-            <button class="joker-suit-btn" data-suit="♦">♦</button>
-            <button class="joker-suit-btn" data-suit="♣">♣</button>
-        </div>
-    </div>
-    ` : '';
-
-        // ✅ Выбор типа карт (только первый ход)
-        const cardTypeSelection = isFirstCard ? `
-    <div class="joker-cardtype-selection">
-        <div class="joker-cardtype-title">📊 Какие карты должны сбросить:</div>
-        <div class="joker-cardtype-options">
-            <button class="joker-cardtype-btn" data-type="high" id="cardTypeHigh">
-                <span class="cardtype-icon">⬆️</span>
-                <span class="cardtype-text">Старшие карты</span>
-                <span class="cardtype-desc">10, J, Q, K, A</span>
-            </button>
-            <button class="joker-cardtype-btn" data-type="low" id="cardTypeLow">
-                <span class="cardtype-icon">⬇️</span>
-                <span class="cardtype-text">Младшие карты</span>
-                <span class="cardtype-desc">6, 7, 8, 9</span>
-            </button>
-        </div>
-    </div>
-    ` : '';
-
-        modal.innerHTML = `
-    <div class="joker-modal-content">
-        <div class="joker-card joker">6♠🃏</div>
-        <div class="joker-title">🃏 Джокер!</div>
-        <div class="joker-question">${isFirstCard ? 'Ход джокером!' : 'Как использовать?'}</div>
-        
-        ${suitSelection}
-        ${cardTypeSelection}
-        
-        <div class="joker-options">
-            <button class="joker-btn joker-high" id="jokerHigh">
-                <span class="joker-icon">⬆️</span>
-                <span class="joker-text">Старшая карта</span>
-                <span class="joker-desc">${isFirstCard ? 'Выиграть взятку' : 'Выиграть взятку'}</span>
-            </button>
-            <button class="joker-btn joker-low" id="jokerLow">
-                <span class="joker-icon">⬇️</span>
-                <span class="joker-text">Младшая карта</span>
-                <span class="joker-desc">${isFirstCard ? 'Проиграть взятку' : 'Проиграть взятку'}</span>
-            </button>
-        </div>
-        
-        <div class="joker-info">Взятка #${trickNumber}${isFirstCard ? ' • Выберите масть, тип карт и силу' : ''}</div>
-    </div>
-    `;
-
-        document.body.appendChild(modal);
-
-        let selectedSuit = null;
-        let selectedCardType = null;
-
-        // ✅ Обработчики выбора масти
+        let suit = null;
+        let cardType = null;
+        const powers = document.createElement('div');
+        powers.className = 'joker-options';
+        const addChoice = (text, value, options, onSelect, className, id) => {
+            const button = this.textElement('button', text, className);
+            button.type = 'button';
+            if (id) button.id = id;
+            button.setAttribute('aria-pressed', 'false');
+            button.onclick = () => {
+                for (const other of options.children) {
+                    const chosen = other === button;
+                    other.classList.toggle('selected', chosen);
+                    other.setAttribute('aria-pressed', String(chosen));
+                }
+                onSelect(value);
+                for (const power of powers.children) power.disabled = !suit || !cardType;
+            };
+            options.appendChild(button);
+            return button;
+        };
         if (isFirstCard) {
-            const suitBtns = modal.querySelectorAll('.joker-suit-btn');
-            suitBtns.forEach(btn => {
-                btn.onclick = () => {
-                    suitBtns.forEach(b => b.classList.remove('selected'));
-                    btn.classList.add('selected');
-                    selectedSuit = btn.dataset.suit;
-                };
-            });
-
-            // ✅ Обработчики выбора типа карт
-            const cardTypeBtns = modal.querySelectorAll('.joker-cardtype-btn');
-            cardTypeBtns.forEach(btn => {
-                btn.onclick = () => {
-                    cardTypeBtns.forEach(b => b.classList.remove('selected'));
-                    btn.classList.add('selected');
-                    selectedCardType = btn.dataset.type;
-                };
-            });
+            const suits = document.createElement('div');
+            suits.className = 'joker-suits';
+            for (const symbol of SUITS) {
+                const b = addChoice(symbol, symbol, suits, value => { suit = value; }, 'joker-suit-btn');
+                b.dataset.suit = symbol;
+                b.setAttribute('aria-label', SUIT_NAMES[symbol]);
+            }
+            const types = document.createElement('div');
+            types.className = 'joker-cardtype-options';
+            addChoice('Старшую', 'high', types, value => { cardType = value; }, 'joker-cardtype-btn', 'cardTypeHigh');
+            addChoice('Младшую', 'low', types, value => { cardType = value; }, 'joker-cardtype-btn', 'cardTypeLow');
+            modal.append(this.textElement('div', 'Закажите масть', 'joker-suit-title joker-suit-selection'), suits,
+                this.textElement('div', 'Какую карту этой масти должны положить?', 'joker-cardtype-title joker-cardtype-selection'), types);
         }
-
-        // ✅ Обработчики кнопок силы
-        document.getElementById('jokerHigh').onclick = () => {
-            if (isFirstCard && !selectedSuit) {
-                alert('⚠️ Выберите масть!');
-                return;
-            }
-            if (isFirstCard && !selectedCardType) {
-                alert('⚠️ Выберите тип карт (старшие/младшие)!');
-                return;
-            }
-            this.sendJokerChoice('high', selectedSuit, selectedCardType);
-            modal.remove();
-        };
-
-        document.getElementById('jokerLow').onclick = () => {
-            if (isFirstCard && !selectedSuit) {
-                alert('⚠️ Выберите масть!');
-                return;
-            }
-            if (isFirstCard && !selectedCardType) {
-                alert('⚠️ Выберите тип карт (старшие/младшие)!');
-                return;
-            }
-            this.sendJokerChoice('low', selectedSuit, selectedCardType);
-            modal.remove();
-        };
-
-        setTimeout(() => {
-            modal.style.opacity = '1';
-            modal.style.transform = 'translate(-50%, -50%) scale(1)';
-        }, 10);
+        for (const [value, label, description] of [
+            ['high', 'Старший джокер', 'Берёт взятку'],
+            ['low', 'Младший джокер', isFirstCard ? 'Берёт, если никто не сыграет в масть или козырем' : 'Уступает взятку'],
+        ]) {
+            const button = this.textElement('button', label, 'joker-btn');
+            button.type = 'button';
+            button.id = value === 'high' ? 'jokerHigh' : 'jokerLow';
+            button.disabled = isFirstCard;
+            button.appendChild(this.textElement('span', description, 'joker-desc'));
+            button.onclick = () => this.sendJokerChoice(value, suit, cardType);
+            powers.appendChild(button);
+        }
+        modal.appendChild(powers);
+        document.body.appendChild(modal);
+        modal.showModal();
     }
 
-    // ✅ МЕТОД: Отправить выбор силы джокера (и масти если первый ход)
     sendJokerChoice(choice, suit = null, cardType = null) {
-        console.log('🃏 Отправка выбора джокера:', { choice, suit, cardType });
-
-        this.socket.emit('jokerChoice', {
-            roomId: this.roomId,
-            playerIdx: this.playerIdx,
-            choice: choice,
-            suit: suit,
-            cardType: cardType  // ✅ Новый параметр
-        });
-
-        setTimeout(() => {
-            this.isProcessing = false;
-        }, 500);
+        if (!this.canAct() || this.jokerChoiceSent || !this.gameState?.waitingForJokerChoice || !this.gameState.pendingJoker) return;
+        this.jokerChoiceSent = true;
+        this.socket.emit('jokerChoice', { roomId: this.roomId, choice, suit, cardType });
     }
 
     // ✅ МЕТОД: Обновление списка доступных комнат
     updateRoomsList(rooms) {
+        this.availableRooms = rooms || [];
         const container = document.getElementById('roomsList');
         if (!container) return;
-        const selectedType = this.getSelectedGameType();
-        const filteredRooms = (rooms || []).filter((room) => (room.gameType || 'poker') === selectedType);
-
-        if (!filteredRooms || filteredRooms.length === 0) {
-            container.innerHTML = `
-            <div class="rooms-empty">
-                📭 Нет доступных комнат<br>
-                <small>Создайте свою или подождите других игроков</small>
-            </div>
-        `;
+        const type = this.getSelectedGameType();
+        const matches = this.availableRooms.filter(room => (room.gameType || 'poker') === type);
+        container.replaceChildren();
+        if (!matches.length) {
+            const empty = this.textElement('div', 'Нет доступных комнат', 'rooms-empty');
+            empty.append(document.createElement('br'), this.textElement('small', 'Создайте свою или подождите других игроков'));
+            container.appendChild(empty);
             return;
         }
-
-        container.innerHTML = filteredRooms.map(room => `
-        <div class="room-item ${!room.hasSpace ? 'room-full' : ''}">
-            <div class="room-info">
-                <div class="room-id">${room.roomId}</div>
-                <div class="room-details">
-                    <span>${room.gameType === 'kozel' ? '🐐 Козел' : '🎰 Покер'}</span>
-                    <span class="room-players">
-                        <span class="room-players-icon">👥</span>
-                        ${room.playerCount}/${room.maxPlayers}
-                    </span>
-                    ${room.testMode ? '<span class="room-test-badge">🧪 ТЕСТ</span>' : ''}
-                </div>
-            </div>
-            <button 
-                class="room-join-btn" 
-                onclick="game.quickJoinRoom('${room.roomId}')"
-                ${!room.hasSpace ? 'disabled' : ''}
-            >
-                ${room.hasSpace ? '🚪 Войти' : '⛔ Полная'}
-            </button>
-        </div>
-    `).join('');
+        for (const room of matches) {
+            const item = document.createElement('div');
+            item.className = 'room-item' + (room.hasSpace ? '' : ' room-full');
+            const details = this.textElement('div', type === 'kozel' ? 'Козёл' : 'Покер', 'room-details');
+            details.appendChild(this.textElement('span', room.playerCount + '/' + room.maxPlayers, 'room-players'));
+            if (room.testMode) details.appendChild(this.textElement('span', 'Тест', 'room-test-badge'));
+            const info = document.createElement('div');
+            info.className = 'room-info';
+            info.append(this.textElement('div', room.roomId, 'room-id'), details);
+            const join = this.textElement('button', room.hasSpace ? 'Войти' : 'Мест нет', 'room-join-btn');
+            join.type = 'button';
+            join.disabled = !room.hasSpace;
+            join.onclick = () => this.quickJoinRoom(room.roomId);
+            item.append(info, join);
+            container.appendChild(item);
+        }
     }
 
-    // ✅ МЕТОД: Быстрое присоединение к комнате
     quickJoinRoom(roomId) {
+        if (!this.socket.connected || this.membership || this.isProcessing) return;
         const playerName = document.getElementById('playerName').value.trim();
         if (!playerName) {
             alert('⚠️ Введите ваше имя перед входом в комнату!');
@@ -2112,6 +1350,7 @@ class OnlinePokerGame {
 
         console.log('🚪 Быстрый вход в комнату:', roomId);
         this.gameType = this.getSelectedGameType();
+        this.isProcessing = true;
         this.socket.emit('joinRoom', { roomId, playerName, gameType: this.gameType });
     }
 }

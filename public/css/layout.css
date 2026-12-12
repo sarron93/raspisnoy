@@ -1,86 +1,15 @@
-/* 🏗️ APP STRUCTURE */
-.app {
-    min-height: 100vh;
-    display: flex;
-    flex-direction: column;
-}
+.game-main { padding: 27px 0 25px }
+.game-layout { display: grid; grid-template-columns: minmax(0,1fr) clamp(263px,24vw,316px); gap: clamp(24px,3vw,49px) }
+.game, .side { min-width: 0 }
+.match-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 14px }
+.section-title { gap: 16px; flex-wrap: wrap }
+.round { color: #c0c6b7; font-size: 13px; padding: 6px 12px; border: 1px solid #425041; border-radius: 30px }
+.table-state { gap: 8px; padding-bottom: 6px; color: var(--muted); font-size: 13px }
+.table-state b { font-weight: 600; color: var(--cream); font-variant-numeric: tabular-nums }
+.mobile-trump, .compact-scores { display: none }
 
-/* 📱 SCREENS */
-.screen {
-    display: none;
-    min-height: 100vh;
-    padding: var(--spacing-lg);
-    animation: fadeIn 0.4s ease;
-}
-
-.screen.active {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-}
-
-@keyframes fadeIn {
-    from {
-        opacity: 0;
-        transform: translateY(20px);
-    }
-    to {
-        opacity: 1;
-        transform: translateY(0);
-    }
-}
-
-.hidden {
-    display: none !important;
-}
-
-/* 🎮 GAME LAYOUT */
-
-.game-main {
-    width: 100%;
-    max-width: var(--container-max);
-    margin: 0 auto;
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-md);
-    flex-grow: 1;
-}
-
-/* 📦 WRAPPERS */
-.menu-wrapper,
-.waiting-wrapper,
-.results-wrapper {
-    width: 100%;
-    max-width: 500px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-}
-
-/* 🎰 TABLE SECTION */
-.table-section {
-    width: 100%;
-    flex-grow: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    position: relative;
-}
-
-.table-wrapper {
-    width: 100%;
-    position: relative;
-    min-height: var(--table-min-height);
-}
-
-/* 🎰 PLAYERS CONTAINER */
-.players-container {
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    pointer-events: none;
-    z-index: 20;
-}
+.screen { display: none; min-height: 100svh; }
+.screen.active { display: block; }
+[hidden], .hidden { display: none !important; }
+.round { white-space: nowrap; }
+.round:empty, .mobile-trump:empty { display: none; }
