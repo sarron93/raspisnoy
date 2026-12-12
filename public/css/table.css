@@ -8,7 +8,14 @@
 .trick { position:absolute; inset:0; pointer-events:none; z-index:2 }
 .played { --w: clamp(70px,6.7vw,98px); width:var(--w); position:absolute; left:50%; top:53%; transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy))) rotate(var(--angle)) }
 .played.w { --dx:calc(var(--w) * -.84); --dy:12px; --angle:-15deg }
-.played.n { --dx:0px; --dy:-18px; --angle:1deg }
+/* On a shallow table the north card must clear the opponent's name and score. */
+.played.n {
+    --dx: 0px;
+    --dy: -18px;
+    --angle: 1deg;
+    --seat-height: 90px;
+    top: max(53%, calc(var(--seat-height) + var(--w) * .72 - var(--dy)));
+}
 .played.e { --dx:calc(var(--w) * .85); --dy:13px; --angle:15deg }
 .played.s { --dx:0px; --dy:42px; --angle:-3deg }
 .side { padding-top:9px }

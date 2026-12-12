@@ -651,8 +651,9 @@ class OnlinePokerGame {
         this.syncHandSelection();
         const hidden = this.isHandHidden();
         const visibleCards = hidden ? [] : this.myHand;
+        hand.style.setProperty('--hand-size', String(visibleCards.length));
         hand.classList.toggle('hand-long', visibleCards.length > 6);
-        hand.classList.toggle('hand-full', visibleCards.length > 10);
+        hand.classList.toggle('hand-full', visibleCards.length > 9);
         if (hidden) {
             hand.replaceChildren(this.textElement('span', 'Карты откроются после вашей заявки', 'hand-hidden-message'));
             return;

@@ -2,7 +2,7 @@ class Element {
     constructor(tagName = 'div') {
         this.tagName = tagName;
         this.className = '';
-        this.style = {};
+        this.style = { setProperty(name, value) { this[name] = String(value); } };
         this.dataset = {};
         this.attributes = {};
         this.children = [];
