@@ -72,7 +72,6 @@ class OnlineGame {
     getMaxRounds() {
         const playerCount = this.players.length;
         if (this.getCurrentMode() !== GameMode.CLASSIC) return playerCount;
-        if (playerCount < 2) return 13;
         if (playerCount === 2) return 11;
         const maxCards = Math.floor(TOTAL_CARDS / playerCount);
         return 2 * (maxCards - 1) + playerCount;
@@ -82,7 +81,6 @@ class OnlineGame {
         const playerCount = this.players.length;
         const maxCards = Math.floor(TOTAL_CARDS / playerCount);
         if (this.getCurrentMode() !== GameMode.CLASSIC) return maxCards;
-        if (playerCount < 2) return 1;
         if (playerCount === 2) return Math.min(roundNumber + 1, 11 - roundNumber);
         // Classic grows to a full deal, stays there for one deal per player, then descends.
         return Math.min(roundNumber + 1, maxCards, this.getMaxRounds() - roundNumber);
@@ -177,6 +175,13 @@ class OnlineGame {
         player.hand[swapIndex] = joker;
     }
 
+    // The dealer bids last. All bids together must not equal the number of cards.
+    getForbiddenBid(playerIdx) {
+        if (this.gameState !== 'bidding' || playerIdx !== this.dealerIdx) return null;
+        const left = this.cardsPerRound - this.players.reduce((sum, p) => sum + (p.hasBid ? p.bid : 0), 0);
+        return left >= 0 ? left : null;
+    }
+
     makeBid(playerIdx, bid) {
         if (this.gameState !== 'bidding') return { success: false, error: 'Торговля не активна' };
         if (playerIdx !== this.getCurrentPlayerIdx()) return { success: false, error: 'Сейчас не ваша заявка' };
@@ -185,11 +190,8 @@ class OnlineGame {
         }
         const player = this.players[playerIdx];
         if (player.hasBid) return { success: false, error: 'Заявка уже сделана' };
-        if (playerIdx === this.dealerIdx) {
-            const totalBid = this.players.reduce((sum, p) => sum + (p.hasBid ? p.bid : 0), 0);
-            if (totalBid + bid === this.cardsPerRound) {
-                return { success: false, error: 'Сумма не должна равняться количеству карт' };
-            }
+        if (bid === this.getForbiddenBid(playerIdx)) {
+            return { success: false, error: 'Сумма не должна равняться количеству карт' };
         }
         player.bid = bid;
         player.hasBid = true;
@@ -374,6 +376,7 @@ class OnlineGame {
             trickLeader: this.trickLeaderIdx,
             cardsPerRound: this.cardsPerRound,
             trumpSuit: this.trumpSuit,
+            modeKey: this.selectedModeKeys[this.currentModeIdx],
             mode: this.getCurrentMode().name,
             roundNumber: this.gameState === 'finished' ? this.actualRounds : this.modeRoundCount + 1,
             maxRounds: this.actualRounds,
@@ -393,6 +396,9 @@ class OnlineGame {
         const state = this.getGameState();
         const hidden = this.getCurrentMode() === GameMode.BLIND && !this.players[playerIdx]?.hasBid;
         state.hand = hidden ? [] : this.getPlayerHand(playerIdx);
+        // Positions in the hand above, in the order the server keeps it.
+        state.validCards = this.gameState === 'playing' ? this.getValidCards(this.players[playerIdx]) : [];
+        state.forbiddenBid = this.getForbiddenBid(playerIdx);
         return state;
     }
 

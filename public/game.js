@@ -65,6 +65,15 @@ class OnlinePokerGame {
         const gameSelect = document.getElementById('gameTypeSelect');
         if (gameSelect) gameSelect.onchange = () => this.updateRoomsList(this.availableRooms);
 
+        const buttons = {
+            createRoomBtn: () => this.createRoom(),
+            joinRoomBtn: () => this.joinRoom(),
+            startBtn: () => this.startGame(),
+            leaveRoomBtn: () => this.leaveRoom(),
+            newGameBtn: () => location.reload(),
+        };
+        for (const [id, onClick] of Object.entries(buttons)) document.getElementById(id).onclick = onClick;
+
         const scores = document.getElementById('scoreDialog');
         if (scores) {
             document.getElementById('openScores').onclick = () => scores.showModal();
@@ -374,18 +383,8 @@ class OnlinePokerGame {
     playCard(cardIdx, action = null) {
         if (!this.canPlay() || this.getCurrentPlayerIdx() !== this.playerIdx) return;
 
-        if (!this.myHand || this.myHand.length === 0) {
-            console.warn('⚠️ Нет карт в руке');
-            return;
-        }
-
         const isKozel = this.gameState?.gameType === 'kozel';
         const cardIdxs = Array.isArray(cardIdx) ? cardIdx : [cardIdx];
-
-        if (cardIdxs.length === 0 || cardIdxs.some((i) => i < 0 || i >= this.myHand.length)) {
-            console.warn('⚠️ Неверные индексы карты:', cardIdxs);
-            return;
-        }
 
         this.transport.command('play', { cardIdx: isKozel ? cardIdxs : cardIdxs[0], action });
     }
@@ -516,10 +515,7 @@ class OnlinePokerGame {
     }
 
     updateGameDisplay() {
-        if (!this.gameState) {
-            console.log('⚠️ Нет состояния игры');
-            return;
-        }
+        if (!this.gameState) return;
         this.motion.redraw(() => {
             this.updateHeaders();
             this.updateScoreboards();
@@ -530,12 +526,12 @@ class OnlinePokerGame {
     }
 
     usesBids() {
-        const { gameType, mode } = this.gameState;
-        return gameType === 'poker' && mode !== '🔥 Хапки' && mode !== '😈 Мизер';
+        const { gameType, modeKey } = this.gameState;
+        return gameType === 'poker' && modeKey !== 'KHAPKI' && modeKey !== 'MISER';
     }
 
     isHandHidden() {
-        return this.gameState.mode === '👁️ Слепая' && !this.gameState.players[this.playerIdx]?.hasBid;
+        return this.gameState.modeKey === 'BLIND' && !this.gameState.players[this.playerIdx]?.hasBid;
     }
 
     updateHeaders() {
@@ -683,17 +679,19 @@ class OnlinePokerGame {
 
     legalHandIndices() {
         if (!this.canPlay() || this.getCurrentPlayerIdx() !== this.playerIdx) return [];
-        const indices = this.getValidClientIndices();
-        if (this.gameState.gameType !== 'kozel') return indices;
+        const indices = this.myHand.map((_, index) => index);
+        // The hand is sorted on the screen. A card's id is its position on the server.
+        if (this.gameState.gameType !== 'kozel') return indices.filter(index => this.gameState.validCards.includes(this.myHand[index].id));
         const completedTrick = this.kozelCompletedTrickKey();
         if (completedTrick && (this._kozelPausedTrickKey !== completedTrick || !this._kozelPauseExpired)) return [];
 
         const attackCount = (this.gameState.cardsOnTable || []).filter(entry => !entry.trickComplete).length;
         return indices.filter(index => {
-            const card = this.myHand[index];
-            if (this.kozelSelectedIdxs.includes(card.id)) return true;
+            const { id } = this.myHand[index];
+            if (this.kozelSelectedIdxs.includes(id)) return true;
+            // Any cards may answer an attack: those that do not beat it are discarded.
             if (attackCount) return this.kozelSelectedIdxs.length < attackCount;
-            return !this.kozelSuitLock || card.isSixSpades || card.suit === this.kozelSuitLock;
+            return this.isKozelMove([...this.kozelSelectedIdxs, id]);
         });
     }
 
@@ -781,7 +779,7 @@ class OnlinePokerGame {
         if (!attackCount) {
             this.submitKozelAttack();
         } else if (this.kozelSelectedIdxs.length === attackCount) {
-            this.submitKozelDefense(this.canKozelBeatAllFromSelection() ? 'beat' : 'discard');
+            this.submitKozelDefense(this.isKozelMove(this.kozelSelectedIdxs) ? 'beat' : 'discard');
         } else {
             // Not enough cards to answer yet. The card stays chosen.
             this.updatePlayerHand();
@@ -790,30 +788,9 @@ class OnlinePokerGame {
         return true;
     }
 
-    canKozelBeat(attackCard, defendCard) {
-        if (!attackCard || !defendCard) return false;
-        if (defendCard.isSixSpades) return true; // 6♠ - джокер
-
-        // Если атаковали пиками — отбиваем ТОЛЬКО пиками (по старшинству)
-        if (attackCard.suit === '♠') {
-            return defendCard.suit === '♠' &&
-                KOZEL_RANK_ORDER[defendCard.rank] > KOZEL_RANK_ORDER[attackCard.rank];
-        }
-
-        // Та же масть
-        if (defendCard.suit === attackCard.suit) {
-            return KOZEL_RANK_ORDER[defendCard.rank] > KOZEL_RANK_ORDER[attackCard.rank];
-        }
-
-        // Козырь (если козыря нет — this.gameState.trumpSuit будет null)
-        if (this.gameState?.trumpSuit && defendCard.suit === this.gameState.trumpSuit) {
-            if (attackCard.suit === this.gameState.trumpSuit) {
-                return KOZEL_RANK_ORDER[defendCard.rank] > KOZEL_RANK_ORDER[attackCard.rank];
-            }
-            return true; // любой козырь бьет не-козырную атаку
-        }
-
-        return false;
+    // The server lists every set of cards that may attack or beat the attack.
+    isKozelMove(ids) {
+        return this.gameState.moves.some(move => move.length === ids.length && ids.every(id => move.includes(id)));
     }
 
     resetKozelSelection() {
@@ -821,22 +798,6 @@ class OnlinePokerGame {
         this.kozelSuitLock = null;
         this.updatePlayersArea();
         this.updateControlArea();
-    }
-
-    clientHasHammer() {
-        if (!this.myHand || this.myHand.length < 4) return false;
-        const jokerCount = this.myHand.filter(c => c.isSixSpades).length;
-        const nonJokers = this.myHand.filter(c => !c.isSixSpades);
-        for (const suit of ['♠', '♥', '♦', '♣']) {
-            if (nonJokers.filter(c => c.suit === suit).length + jokerCount >= 4) return true;
-        }
-        return false;
-    }
-
-    clientHasMoscow() {
-        if (!this.myHand || this.myHand.length < 4) return false;
-        const POINTS = { 'A': 11, '10': 10, 'K': 4, 'Q': 3, 'J': 2 };
-        return this.myHand.reduce((sum, c) => sum + (c.isSixSpades ? 11 : (POINTS[c.rank] || 0)), 0) >= 41;
     }
 
     submitKozelCombo(comboType) {
@@ -858,44 +819,6 @@ class OnlinePokerGame {
         if (!Array.isArray(this.kozelSelectedIdxs) || this.kozelSelectedIdxs.length !== attackCount) return;
 
         this.playCard([...this.kozelSelectedIdxs], action);
-    }
-
-    canKozelBeatAllFromSelection() {
-        const attackEntries = this.gameState.cardsOnTable || [];
-        const attackSuit = this.gameState.kozelAttackSuit || '♠';
-
-        const attackCardsNorm = attackEntries.map(({ card }) => {
-            if (card.isSixSpades) {
-                return { suit: attackSuit, rank: 'A', isSixSpades: false };
-            }
-            return { suit: card.suit, rank: card.rank, isSixSpades: false };
-        });
-
-        const defenseCards = (this.kozelSelectedIdxs || [])
-            .map((i) => this.myHand.find(c => c.id === i))
-            .filter(Boolean);
-
-        if (attackCardsNorm.length === 0) return false;
-        if (defenseCards.length !== attackCardsNorm.length) return false;
-
-        const n = attackCardsNorm.length;
-        const used = Array(n).fill(false);
-
-        const dfs = (attackIdx) => {
-            if (attackIdx >= n) return true;
-            for (let defendIdx = 0; defendIdx < n; defendIdx++) {
-                if (used[defendIdx]) continue;
-                const defendCard = defenseCards[defendIdx];
-                if (this.canKozelBeat(attackCardsNorm[attackIdx], defendCard)) {
-                    used[defendIdx] = true;
-                    if (dfs(attackIdx + 1)) return true;
-                    used[defendIdx] = false;
-                }
-            }
-            return false;
-        };
-
-        return dfs(0);
     }
 
     updateCardsOnTable() {
@@ -956,53 +879,6 @@ class OnlinePokerGame {
         if (state.gameType === 'kozel' || state.gameState === 'bidding') return state.currentPlayer ?? null;
         if (state.gameState !== 'playing') return null;
         return (state.trickLeader + (state.cardsOnTable?.length || 0)) % state.players.length;
-    }
-
-    getValidClientIndices() {
-        if (!this.myHand || this.myHand.length === 0) return [];
-        if (this.gameState?.gameType === 'kozel') {
-            return this.myHand.map((_, i) => i);
-        }
-
-        const cardsOnTableCount = this.gameState.cardsOnTable ? this.gameState.cardsOnTable.length : 0;
-        if (cardsOnTableCount === 0 || !this.gameState.leadSuit) {
-            return this.myHand.map((_, i) => i);
-        }
-
-        const leadSuit = this.gameState.leadSuit;
-        const mode = this.gameState.mode;
-
-        const sameSuitIndices = this.myHand.map((_, i) => i).filter(i =>
-            this.myHand[i].suit === leadSuit && !this.myHand[i].isSixSpades
-        );
-
-        if (sameSuitIndices.length > 0) {
-            const jokerIndices = this.myHand.map((_, i) => i).filter(i => this.myHand[i].isSixSpades);
-            const condition = this.gameState.jokerCondition;
-            if (!condition) return [...sameSuitIndices, ...jokerIndices];
-            // Джокер заказал масть: годится только самая старшая или самая младшая карта
-            const requested = sameSuitIndices.reduce((best, i) => {
-                const difference = this.myHand[i].value - this.myHand[best].value;
-                return (condition.cardType === 'high' ? difference > 0 : difference < 0) ? i : best;
-            });
-            return [requested, ...jokerIndices];
-        }
-
-        if (mode === '🃏 Бескозырка') {
-            return this.myHand.map((_, i) => i);
-        }
-
-        if (this.gameState.trumpSuit) {
-            const trumpIndices = this.myHand.map((_, i) => i).filter(i =>
-                this.myHand[i].suit === this.gameState.trumpSuit && !this.myHand[i].isSixSpades
-            );
-            if (trumpIndices.length > 0) {
-                const jokerIndices = this.myHand.map((_, i) => i).filter(i => this.myHand[i].isSixSpades);
-                return [...trumpIndices, ...jokerIndices];
-            }
-        }
-
-        return this.myHand.map((_, i) => i);
     }
 
     createKozelRoundSummary(round) {
@@ -1099,17 +975,16 @@ class OnlinePokerGame {
                 area.appendChild(this.textElement('span', hint, 'move-hint'));
                 button(selected ? `Ходить · ${countLabel(selected, 'карта', 'карты', 'карт')}` : 'Ходить', () => this.submitKozelAttack(), false, !selected);
             } else if (isMyTurn && selected === attackCount) {
-                const canBeat = this.canKozelBeatAllFromSelection();
+                const canBeat = this.isKozelMove(this.kozelSelectedIdxs);
                 if (canBeat) button('Отбить', () => this.submitKozelDefense('beat'));
                 button('Скинуть', () => this.submitKozelDefense('discard'), canBeat);
             } else if (isMyTurn) {
                 area.appendChild(this.textElement('span', `Выберите для защиты · ${selected} / ${attackCount}`, 'move-hint'));
             }
             if (isMyTurn && selected) button('Очистить выбор', () => this.resetKozelSelection(), true);
-            if (!this.gameState.comboBlocked) {
-                if (this.clientHasHammer()) button('Молотка', () => this.submitKozelCombo('hammer'), true);
-                if (this.clientHasMoscow()) button('Москва', () => this.submitKozelCombo('moscow'), true);
-            }
+            const { combos } = this.gameState;
+            if (combos.includes('hammer')) button('Молотка', () => this.submitKozelCombo('hammer'), true);
+            if (combos.includes('moscow')) button('Москва', () => this.submitKozelCombo('moscow'), true);
             return;
         }
 
@@ -1130,12 +1005,10 @@ class OnlinePokerGame {
 
     showBiddingInterface(area) {
         const state = this.gameState;
-        const dealer = state.players[this.playerIdx].isDealer;
-        const total = state.players.reduce((sum, player) => sum + (player.hasBid ? player.bid : 0), 0);
-        const forbidden = dealer ? state.cardsPerRound - total : null;
+        const forbidden = state.forbiddenBid;
         const group = this.textElement('div', '', 'bid-container');
         group.append(this.textElement('div', 'Сколько взяток возьмёте?', 'bid-title'));
-        if (forbidden !== null && forbidden >= 0 && forbidden <= state.cardsPerRound) {
+        if (forbidden !== null) {
             group.append(this.textElement('div', `Сдающему нельзя заказать ${forbidden}`, 'move-hint'));
         }
         const options = this.textElement('div', '', 'bid-options');
@@ -1165,9 +1038,9 @@ class OnlinePokerGame {
             if (suited) hint = 'Масть хода — ' + SUIT_NAMES[state.leadSuit].toLowerCase();
             else if (trump) hint = 'Ходите козырем — ' + SUIT_NAMES[state.trumpSuit].toLowerCase();
             else hint = 'Можно сбросить любую карту';
-        } else if (state.mode === '😈 Мизер') {
+        } else if (state.modeKey === 'MISER') {
             hint = 'Мизер · Старайтесь не брать взятки';
-        } else if (state.mode === '🔥 Хапки') {
+        } else if (state.modeKey === 'KHAPKI') {
             hint = 'Хапки · Каждая взятка приносит 20 очков';
         }
         area.append(this.textElement('span', hint, 'move-hint'));

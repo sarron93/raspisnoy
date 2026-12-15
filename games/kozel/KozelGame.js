@@ -7,15 +7,12 @@ const KOZEL_RANK_ORDER = { '6': 0, '7': 1, '8': 2, '9': 3, 'J': 4, 'Q': 5, 'K': 
 
 const KOZEL_PENALTY_TARGET = 12;
 
-function getKozelPenalty(points, handLength) {
-    // Твои правила:
-    // 0 очков и пустая рука → +6
-    // 0 очков но карты есть → +4
+function getKozelPenalty(points) {
+    // 0 очков → +6
     // меньше 31 → +4
     // меньше 60 → +2
     // 60+ → 0
-    if (points === 0 && handLength === 0) return 6;
-    if (points === 0 && handLength > 0) return 4;
+    if (points === 0) return 6;
     if (points < 31) return 4;
     if (points < 60) return 2;
     return 0;
@@ -141,12 +138,28 @@ class KozelGame {
         const attack = this.tableAttack;
         if (!attack.length) return this.playCard(this.currentPlayerIdx, order.slice(0, 1), 'attack');
 
+        const beating = this.getMoves(this.currentPlayerIdx).sort((a, b) => total(a) - total(b))[0];
+        return this.playCard(this.currentPlayerIdx, beating ?? order.slice(0, attack.length), beating ? 'beat' : 'discard');
+    }
+
+    // Every set of cards that may attack an empty table or beat the cards on it,
+    // as positions in the hand. Any other answer to an attack is a discard.
+    getMoves(playerIdx) {
+        if (this.gameState !== 'playing' || playerIdx !== this.currentPlayerIdx) return [];
+        const { hand } = this.players[playerIdx];
+        const attack = this.tableAttack;
         /** @type {number[][]} */
         const none = [[]];
-        const beating = order.reduce((sets, i) => sets.concat(sets.map(set => [...set, i])), none)
-            .filter(set => set.length === attack.length && this.canBeatAll(attack, set.map(i => hand[i])))
-            .sort((a, b) => total(a) - total(b))[0];
-        return this.playCard(this.currentPlayerIdx, beating ?? order.slice(0, attack.length), beating ? 'beat' : 'discard');
+        return hand.reduce((sets, _, i) => sets.concat(sets.map(set => [...set, i])), none).filter(set => {
+            const cards = set.map(i => hand[i]);
+            if (!attack.length) return cards.length > 0 && this.isOneSuit(cards);
+            return cards.length === attack.length && this.canBeatAll(attack, cards);
+        });
+    }
+
+    // 6♠ goes with any suit.
+    isOneSuit(cards) {
+        return new Set(cards.filter(card => !card.isSixSpades).map(card => card.suit)).size <= 1;
     }
 
     canBeat(attackCard, defendCard) {
@@ -198,13 +211,10 @@ class KozelGame {
         // --- АТАКА ---
         if (this.tableAttack.length === 0) {
             // Ход в Козле: не-Joker карты атаки должны быть одной масти.
-            const nonJokerCards = pickedCards.filter((c) => !c.isSixSpades);
-            const attackSuit = nonJokerCards.length > 0 ? nonJokerCards[0].suit : '♠';
-            const allSameSuit = nonJokerCards.every((c) => c.suit === attackSuit);
-
-            if (!allSameSuit) {
+            if (!this.isOneSuit(pickedCards)) {
                 return { success: false, error: 'В Козле ходить надо картами одной масти' };
             }
+            const attackSuit = pickedCards.find(card => !card.isSixSpades)?.suit ?? '♠';
 
             player.hand = player.hand.filter((_, idx) => !selected.has(idx));
             this.kozelAttackSuit = attackSuit;
@@ -276,6 +286,15 @@ class KozelGame {
         if (this.gameState !== 'playing' || this.tableAttack.length || playerIdx === this.currentPlayerIdx) return false;
         if (!this.hasHammer(playerIdx) && !this.hasMoscow(playerIdx)) return false;
         return this.hasHammer(this.currentPlayerIdx) || this.hasMoscow(this.currentPlayerIdx);
+    }
+
+    // Комбинации, которые игрок может объявить сейчас
+    getCombos(playerIdx) {
+        if (this.gameState !== 'playing' || this.comboBlocked(playerIdx)) return [];
+        return [
+            ...(this.hasHammer(playerIdx) ? ['hammer'] : []),
+            ...(this.hasMoscow(playerIdx) ? ['moscow'] : []),
+        ];
     }
 
     // Играть комбинацию (молотка или москва) — можно вне очереди
@@ -406,19 +425,8 @@ class KozelGame {
             cards.reduce((sum, c) => sum + (KOZEL_CARD_POINTS[c.rank] || 0), 0)
         );
 
-        const sum = this.roundPoints[0] + this.roundPoints[1];
-
-        if (sum < 120) {
-            const lost = 120 - sum;
-            const loserIdx = this.roundPoints[0] >= this.roundPoints[1] ? 1 : 0;
-            this.roundPoints[loserIdx] += lost;
-        }
-
-        const p0HandLen = this.players[0]?.hand?.length || 0;
-        const p1HandLen = this.players[1]?.hand?.length || 0;
-
-        const p0Penalty = getKozelPenalty(this.roundPoints[0], p0HandLen) * this.eggsMultiplier;
-        const p1Penalty = getKozelPenalty(this.roundPoints[1], p1HandLen) * this.eggsMultiplier;
+        const p0Penalty = getKozelPenalty(this.roundPoints[0]) * this.eggsMultiplier;
+        const p1Penalty = getKozelPenalty(this.roundPoints[1]) * this.eggsMultiplier;
 
         this.penalties[0] += p0Penalty;
         this.penalties[1] += p1Penalty;
@@ -529,7 +537,6 @@ class KozelGame {
             })(),
             lastTrickWinner: this.lastTrick ? { idx: this.lastTrick.winnerIdx, name: this.lastTrick.winnerName } : null,
             leadSuit: this.tableAttack[0]?.card?.suit || null,
-            kozelAttackSuit: this.kozelAttackSuit,
             currentTrick: p0Tricks + p1Tricks,
             testMode: false,
             jokerCondition: null,
@@ -545,7 +552,8 @@ class KozelGame {
 
     getGameStateWithHand(playerIdx) {
         const state = this.getGameState();
-        state.comboBlocked = this.comboBlocked(playerIdx);
+        state.moves = this.getMoves(playerIdx);
+        state.combos = this.getCombos(playerIdx);
         state.isReady = this.readyPlayers.includes(playerIdx);
         state.hand = this.players[playerIdx]?.hand?.map((c) => c.toJSON()) || [];
         return state;

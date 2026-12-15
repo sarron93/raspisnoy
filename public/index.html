@@ -52,11 +52,11 @@
                 <label for="turnLimit">Лимит на ход, секунд</label>
                 <input type="number" id="turnLimit" placeholder="Без лимита" min="5" max="3600" step="1" inputmode="numeric">
               </div>
-              <button type="button" class="btn btn-primary" onclick="game.createRoom()">Создать комнату</button>
+              <button type="button" id="createRoomBtn" class="btn btn-primary">Создать комнату</button>
               <div class="join-room">
                 <label for="roomIdInput">Войти по коду</label>
                 <input type="text" id="roomIdInput" placeholder="Код комнаты" maxlength="6" autocapitalize="characters" spellcheck="false">
-                <button type="button" class="btn btn-secondary" onclick="game.joinRoom()">Войти</button>
+                <button type="button" id="joinRoomBtn" class="btn btn-secondary">Войти</button>
               </div>
             </section>
             <section class="lobby-panel rooms-list-container" id="roomsListContainer" aria-labelledby="roomsTitle">
@@ -84,9 +84,9 @@
             <section class="lobby-panel players-list" id="playersList" aria-label="Игроки"></section>
           </div>
           <div class="waiting-actions">
-            <button type="button" id="startBtn" class="btn btn-primary hidden" onclick="game.startGame()">Начать игру</button>
+            <button type="button" id="startBtn" class="btn btn-primary hidden">Начать игру</button>
             <p class="waiting-text">Ожидание игроков…</p>
-            <button type="button" class="btn btn-secondary" onclick="game.leaveRoom()">Покинуть комнату</button>
+            <button type="button" id="leaveRoomBtn" class="btn btn-secondary">Покинуть комнату</button>
           </div>
         </div>
       </main>
@@ -145,7 +145,7 @@
         <div class="foyer results-wrapper">
           <div class="foyer-head"><span class="brand-mark" aria-hidden="true">♠</span><h1 id="resultsTitle">Кампания завершена</h1></div>
           <div class="lobby-panel leaderboard" id="leaderboard"></div>
-          <button type="button" class="btn btn-primary" onclick="location.reload()">Новая игра</button>
+          <button type="button" id="newGameBtn" class="btn btn-primary">Новая игра</button>
         </div>
       </main>
     </div>
