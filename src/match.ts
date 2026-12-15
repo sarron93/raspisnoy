@@ -56,7 +56,9 @@ export class Match {
             return game.currentTrick === game.cardsPerRound ? ROUND_DELAY : TRICK_DELAY;
         }
         const limit = game.turnLimit ? game.turnLimit * 1000 : null;
-        if (game.gameState === 'roundEnd' || !game.players[game.getCurrentPlayerIdx()].bot) return limit;
+        // A bot may take a seat after the other player has already read the summary.
+        if (game instanceof KozelGame && game.gameState === 'roundEnd') return game.allReady() ? BOT_DELAY : limit;
+        if (!game.players[game.getCurrentPlayerIdx()].bot) return limit;
         // The previous trick of Kozel stays on the table until the next attack.
         return game instanceof KozelGame && game.lastTrick ? TRICK_DELAY : BOT_DELAY;
     }
@@ -85,6 +87,7 @@ export class Match {
         return {
             roundNumber: game.modeRoundCount + 1,
             totalRounds: game.actualRounds,
+            isLast: game.modeRoundCount + 1 >= game.actualRounds && game.currentModeIdx === game.selectedModeKeys.length - 1,
             modeKey: game.selectedModeKeys[game.currentModeIdx],
             playersScores: game.players.map(player => ({
                 name: player.name, tricks: player.tricks, bid: player.bid, points: game.roundPointsFor(player),
@@ -185,7 +188,7 @@ export class Match {
                     return game.playCard(idx, data.cardIdx, data.action);
                 }
                 case 'combo': return game.playCombo(idx, data.comboType);
-                case 'continue': return game.confirmRoundEnd();
+                case 'continue': return game.setReady(idx);
             }
         }
         throw new RequestError(422, 'wrong_game', 'Команда другой игры');

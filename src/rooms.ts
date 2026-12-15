@@ -209,9 +209,6 @@ export class Rooms {
             if (id && id !== roomId) throw invalidSession();
             const room = await lockRoom(tx, roomId, now);
             const { match } = room;
-            if (match.game.gameType !== options.gameType) {
-                throw new RequestError(422, 'wrong_game', 'Эта комната создана для другой игры');
-            }
             await this.refreshPresence(tx, room, playerId, now);
             if (!existing) {
                 if (match.game.gameState === 'waiting' && room.players.length >= room.maxPlayers) {
@@ -253,7 +250,9 @@ export class Rooms {
                     }
                     return { table: await save(tx, room, now, false), playerId };
                 }
-                if (version !== match.version) {
+                // Both players close the summary at about the same time. One must not cancel the other.
+                const closing = kind === 'continue' && match.game.gameState === 'roundEnd';
+                if (version !== match.version && !closing) {
                     throw new RequestError(409, 'stale_state', 'Состояние стола изменилось. Обновите ход.');
                 }
                 if (kind === 'start') await dropSeats(tx, room, absentGuests(room));

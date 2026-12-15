@@ -27,6 +27,8 @@ const SUITS_SORT_VALUE = {
 // Старшинство для "Козла": 6 < 7 < 8 < 9 < В(=J) < Д(=Q) < К < 10 < Т(=A)
 const KOZEL_RANK_ORDER = { '6': 0, '7': 1, '8': 2, '9': 3, 'J': 4, 'Q': 5, 'K': 6, '10': 7, 'A': 8 };
 
+// How long the menu shows why the player has come back to it.
+const ERROR_DURATION = 8000;
 
 const SEATS = {
     2: ['south', 'north'],
@@ -120,7 +122,8 @@ class OnlinePokerGame {
     }
 
     getSortValue(card) {
-        const value = card.value + SUITS_SORT_VALUE[card.suit];
+        const rank = this.gameState.gameType === 'kozel' ? KOZEL_RANK_ORDER[card.rank] : card.value;
+        const value = rank + SUITS_SORT_VALUE[card.suit];
         const trumpValue = card.suit === this.gameState.trumpSuit ? 1000 : 0;
         const jokerValue =  card.isSixSpades ? 2000 : 0;
 
@@ -144,7 +147,7 @@ class OnlinePokerGame {
     }
 
     // ✅ МЕТОД: Показ уведомления о завершении раунда
-    showRoundFinishedNotification({ roundNumber, totalRounds, playersScores, modeKey }, transitionAt) {
+    showRoundFinishedNotification({ roundNumber, totalRounds, playersScores, modeKey, isLast }, transitionAt) {
         // ✅ Создаём уведомление
         const notification = document.createElement('div');
         notification.className = 'round-finished-notification';
@@ -173,7 +176,7 @@ class OnlinePokerGame {
         timer.id = 'countdownTimer';
         const countdown = document.createElement('div');
         countdown.className = 'countdown';
-        countdown.append('Следующий раунд через ', timer, ' сек...');
+        countdown.append(isLast ? 'Итоги партии через ' : 'Следующий раунд через ', timer, ' сек...');
         notification.append(
             this.textElement('div', 'Раунд завершен', 'round-title'),
             this.textElement('div', `${roundNumber} из ${totalRounds}`, 'round-number'),
@@ -289,7 +292,9 @@ class OnlinePokerGame {
             this.motion.shown = state;
         } else if (state.gameState === 'finished') {
             document.getElementById('jokerChoiceModal')?.remove();
-            this.showResults();
+            // The deciding trick of Kozel stays on the table for a moment, like any other trick.
+            if (state.gameType === 'kozel' && document.getElementById('gameScreen').classList.contains('active')) this.updateGameDisplay();
+            else this.showResults();
         } else {
             this.showScreen('gameScreen');
             this.updateGameDisplay();
@@ -350,7 +355,7 @@ class OnlinePokerGame {
             return;
         }
         if (!/^[A-Z0-9]{6}$/.test(roomId)) { alert('Введите шестизначный код комнаты!'); return; }
-        this.transport.enter(roomId, { playerName: playerName.value.trim(), gameType: this.getSelectedGameType() });
+        this.transport.enter(roomId, { playerName: playerName.value.trim() });
     }
 
     leaveRoom() {
@@ -394,9 +399,11 @@ class OnlinePokerGame {
     }
 
     updateStatus(message, type) {
+        clearTimeout(this.statusTimer);
         const status = document.getElementById('connectionStatus');
         status.textContent = message;
         status.className = 'status ' + type;
+        if (type === 'error') this.statusTimer = setTimeout(() => this.updateStatus('Подключено', 'success'), ERROR_DURATION);
     }
 
     updatePlayersList() {
@@ -513,10 +520,6 @@ class OnlinePokerGame {
             console.log('⚠️ Нет состояния игры');
             return;
         }
-        if (this.gameState.gameState === 'finished') {
-            this.showResults();
-            return;
-        }
         this.motion.redraw(() => {
             this.updateHeaders();
             this.updateScoreboards();
@@ -558,7 +561,7 @@ class OnlinePokerGame {
 
         let status;
         if (state.gamePaused) status = 'Пауза';
-        else if (state.gameState === 'roundEnd') status = 'Итоги кона';
+        else if (state.gameState === 'roundEnd' || state.gameState === 'finished') status = 'Итоги кона';
         else if (state.trickCompleted) status = state.trickLeader === this.playerIdx ? 'Ваша взятка' : `Взятка · ${state.players[state.trickLeader].name}`;
         else if (state.waitingForJokerChoice) status = state.pendingJoker ? 'Выберите силу джокера' : 'Выбирают силу джокера';
         else if (state.gameState === 'bidding') status = myTurn ? 'Ваша заявка' : `Заявка · ${name}`;
@@ -587,7 +590,7 @@ class OnlinePokerGame {
         const state = this.gameState;
         const biddingMode = this.usesBids();
         area.replaceChildren();
-        const current = state.gamePaused || state.trickCompleted || state.gameState === 'roundEnd' ? null : this.getCurrentPlayerIdx();
+        const current = state.gamePaused || state.trickCompleted || ['roundEnd', 'finished'].includes(state.gameState) ? null : this.getCurrentPlayerIdx();
 
         state.players.forEach((player, idx) => {
             const own = idx === this.playerIdx;
@@ -1025,10 +1028,6 @@ class OnlinePokerGame {
 
     updateControlArea() {
         if (!this.gameState) return;
-        if (this.gameState.gameState === 'finished') {
-            this.showResults();
-            return;
-        }
         const area = document.getElementById('controlArea');
         area.replaceChildren();
         if (this.gameState.gameType === 'kozel') {
@@ -1072,6 +1071,11 @@ class OnlinePokerGame {
                 this._kozelPauseExpired = false;
             }
 
+            if (this.gameState.gameState === 'finished') {
+                this.showResults();
+                return;
+            }
+
             const button = (text, onClick, secondary = false, disabled = false) => {
                 const btn = this.textElement('button', text, 'btn ' + (secondary ? 'btn-secondary' : 'btn-primary'));
                 btn.type = 'button';
@@ -1081,10 +1085,11 @@ class OnlinePokerGame {
             };
             if (this.gameState.gameState === 'roundEnd' && this.gameState.roundSummary) {
                 area.appendChild(this.createKozelRoundSummary(this.gameState.roundSummary));
-                button('Следующий кон', () => {
+                const { isReady } = this.gameState;
+                button(isReady ? 'Ждём соперника' : 'Следующий кон', () => {
                     if (!this.canAct() || this.gameState?.gameState !== 'roundEnd') return;
                     this.transport.command('continue');
-                });
+                }, false, isReady);
                 return;
             }
 
@@ -1190,16 +1195,20 @@ class OnlinePokerGame {
         document.getElementById('resultsTitle').textContent = isKozel ? 'Партия завершена' : 'Кампания завершена';
         const heading = this.textElement('h2', isKozel ? 'Штрафные очки' : 'Итоговый счёт');
         leaderboard.replaceChildren(heading);
-        const sortedPlayers = [...this.gameState.players].sort((a, b) => isKozel ? a.penalties - b.penalties : b.score - a.score);
-        sortedPlayers.forEach((player, idx) => {
+        if (this.gameState.roundSummary) leaderboard.prepend(this.createKozelRoundSummary(this.gameState.roundSummary));
+        const points = player => isKozel ? -player.penalties : player.score;
+        const sortedPlayers = [...this.gameState.players].sort((a, b) => points(b) - points(a));
+        sortedPlayers.forEach(player => {
+            // Equal points share a place.
+            const place = sortedPlayers.findIndex(other => points(other) === points(player)) + 1;
             const div = document.createElement('div');
             div.className = 'leaderboard-item';
-            if (idx === 0) div.classList.add('winner');
+            if (place === 1) div.classList.add('winner');
             const scoreText = isKozel
                 ? `${player.penalties ?? 0} штрафных`
                 : `${player.score} очков`;
             const score = this.textElement('strong', scoreText);
-            div.append(`${idx + 1}. ${player.name} — `, score);
+            div.append(`${place}. ${player.name} — `, score);
             leaderboard.appendChild(div);
         });
         this.showScreen('resultsScreen');
@@ -1212,7 +1221,9 @@ class OnlinePokerGame {
         modal.id = 'jokerChoiceModal';
         modal.setAttribute('aria-labelledby', 'jokerChoiceTitle');
         // The game is waiting for this choice before it can accept the next play.
+        // The browser still closes a dialog on the second Escape, so it has to open again.
         modal.oncancel = event => event.preventDefault();
+        modal.onclose = () => { if (modal.isConnected) modal.showModal(); };
         const title = this.textElement('h2', 'Ход джокером', 'joker-title');
         title.id = 'jokerChoiceTitle';
         modal.append(this.textElement('span', card.rank + card.suit, 'joker-card'), title,

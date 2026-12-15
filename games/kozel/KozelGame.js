@@ -59,7 +59,8 @@ class KozelGame {
         this.penalties = [0, 0]; // накопленные штрафные очки
         this.eggsMultiplier = 1; // множитель "яиц" (60-60)
         this.lastTrick = null; // последняя взятка — хранится до начала следующей атаки
-        this.roundSummary = null; // итоги кона — хранится до нажатия "продолжить"
+        this.roundSummary = null; // итоги кона — хранится, пока оба не нажмут "продолжить"
+        this.readyPlayers = []; // кто уже готов к следующему кону
     }
 
     addPlayer(playerId, name) {
@@ -456,12 +457,24 @@ class KozelGame {
         this.gameState = 'roundEnd';
     }
 
+    // Nobody closes the summary for the other player. A bot is always ready.
+    allReady() {
+        return this.players.every((player, idx) => player.bot || this.readyPlayers.includes(idx));
+    }
+
+    setReady(playerIdx) {
+        if (this.gameState !== 'roundEnd') return { success: false, error: 'Не время' };
+        if (!this.readyPlayers.includes(playerIdx)) this.readyPlayers.push(playerIdx);
+        return this.allReady() ? this.confirmRoundEnd() : { success: true };
+    }
+
     confirmRoundEnd() {
         if (this.gameState !== 'roundEnd') return { success: false, error: 'Не время' };
 
         const loserIdx = this.roundSummary.roundPoints[0] >= this.roundSummary.roundPoints[1] ? 1 : 0;
         this.dealerIdx = loserIdx;
         this.roundSummary = null;
+        this.readyPlayers = [];
         this.gameState = 'playing';
         this.startRound();
         return { success: true, gameState: this.getGameState() };
@@ -533,6 +546,7 @@ class KozelGame {
     getGameStateWithHand(playerIdx) {
         const state = this.getGameState();
         state.comboBlocked = this.comboBlocked(playerIdx);
+        state.isReady = this.readyPlayers.includes(playerIdx);
         state.hand = this.players[playerIdx]?.hand?.map((c) => c.toJSON()) || [];
         return state;
     }
