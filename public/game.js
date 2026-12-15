@@ -37,6 +37,7 @@ const SEATS = {
 class OnlinePokerGame {
     constructor() {
         this.transport = new RoomTransport(this);
+        this.motion = new TableMotion(this);
         this.gameType = 'poker';
         this.roomId = null;
         this.playerIdx = null;
@@ -285,6 +286,7 @@ class OnlinePokerGame {
                 + (state.turnLimit ? ` · Лимит на ход ${state.turnLimit} сек` : '');
             this.showScreen('waitingScreen');
             this.updatePlayersList();
+            this.motion.shown = state;
         } else if (state.gameState === 'finished') {
             document.getElementById('jokerChoiceModal')?.remove();
             this.showResults();
@@ -320,6 +322,7 @@ class OnlinePokerGame {
         document.getElementById('playerHand').replaceChildren();
         document.getElementById('controlArea').replaceChildren();
         this.clearRoundNotification();
+        this.motion.shown = null;
         this.updateTurnTimer();
         this.updateRoomAvailability();
         this.showScreen('menuScreen');
@@ -400,9 +403,10 @@ class OnlinePokerGame {
         if (!this.gameState) return;
         const list = document.getElementById('playersList');
         list.replaceChildren(this.textElement('h2', 'Игроки'));
+        const known = this.motion.shown?.players.length;
         this.gameState.players.forEach((player, idx) => {
             const div = document.createElement('div');
-            div.className = 'player-waiting' + (player.isConnected ? '' : ' is-away');
+            div.className = 'player-waiting' + (player.isConnected ? '' : ' is-away') + (idx >= known ? ' is-new' : '');
             div.append(this.textElement('span', player.name));
             if (idx === this.playerIdx) div.appendChild(this.textElement('small', ' · Вы'));
             if (player.isDealer) div.appendChild(this.textElement('small', ' · Сдающий'));
@@ -513,11 +517,13 @@ class OnlinePokerGame {
             this.showResults();
             return;
         }
-        this.updateHeaders();
-        this.updateScoreboards();
-        this.updatePlayersArea();
-        this.updateCardsOnTable();
-        this.updateControlArea();
+        this.motion.redraw(() => {
+            this.updateHeaders();
+            this.updateScoreboards();
+            this.updatePlayersArea();
+            this.updateCardsOnTable();
+            this.updateControlArea();
+        });
     }
 
     usesBids() {
@@ -587,6 +593,7 @@ class OnlinePokerGame {
             const own = idx === this.playerIdx;
             const seat = document.createElement('div');
             seat.className = own ? 'your-seat' : 'seat ' + this.seatPosition(idx);
+            seat.dataset.player = String(idx);
             if (idx === current) seat.classList.add('current');
             seat.title = player.name + (player.isDealer ? ' · Сдающий' : '');
             if (own) {
@@ -688,6 +695,10 @@ class OnlinePokerGame {
     }
 
     updatePlayerHand() {
+        this.motion.redraw(() => this.renderPlayerHand());
+    }
+
+    renderPlayerHand() {
         const hand = document.getElementById('playerHand');
         const focusedId = document.activeElement?.dataset?.cardId;
         this.syncHandSelection();
@@ -719,6 +730,7 @@ class OnlinePokerGame {
         button.type = 'button';
         button.className = 'in-hand';
         button.dataset.cardId = String(card.id);
+        button.dataset.card = card.rank + card.suit;
         button.dataset.legal = String(legal);
         button.setAttribute('aria-pressed', String(selected));
         button.setAttribute('aria-label', playingCardName(card));
@@ -741,8 +753,38 @@ class OnlinePokerGame {
                 this.updatePlayerHand();
                 this.updateControlArea();
             };
+            this.motion.makeDraggable(button, {
+                group: () => this.draggedCardIds(card).map(id => document.querySelector(`#playerHand [data-card-id="${id}"]`)),
+                drop: () => state === this.gameState && this.dropCard(card),
+            });
         }
         return button;
+    }
+
+    // In Kozel the chosen cards move together with the one under the pointer.
+    draggedCardIds(card) {
+        return this.gameState.gameType === 'kozel' ? [...new Set([...this.kozelSelectedIdxs, card.id])] : [card.id];
+    }
+
+    // Returns false when the card has to go back to the hand.
+    dropCard(card) {
+        if (!this.canPlay() || !this.legalHandIndices().some(index => this.myHand[index].id === card.id)) return false;
+        if (this.gameState.gameType !== 'kozel') {
+            this.playCard(card.id);
+            return true;
+        }
+        this.kozelSelectedIdxs = this.draggedCardIds(card);
+        const attackCount = (this.gameState.cardsOnTable || []).filter(entry => !entry.trickComplete).length;
+        if (!attackCount) {
+            this.submitKozelAttack();
+        } else if (this.kozelSelectedIdxs.length === attackCount) {
+            this.submitKozelDefense(this.canKozelBeatAllFromSelection() ? 'beat' : 'discard');
+        } else {
+            // Not enough cards to answer yet. The card stays chosen.
+            this.updatePlayerHand();
+            this.updateControlArea();
+        }
+        return true;
     }
 
     canKozelBeat(attackCard, defendCard) {
@@ -774,7 +816,6 @@ class OnlinePokerGame {
     resetKozelSelection() {
         this.kozelSelectedIdxs = [];
         this.kozelSuitLock = null;
-        // Чтобы UI не показывал старое выделение до прихода gameState.
         this.updatePlayersArea();
         this.updateControlArea();
     }
@@ -804,9 +845,7 @@ class OnlinePokerGame {
         if (!this.canPlay()) return;
         if (!Array.isArray(this.kozelSelectedIdxs) || this.kozelSelectedIdxs.length === 0) return;
 
-        const cardIdxs = [...this.kozelSelectedIdxs];
-        this.resetKozelSelection();
-        this.playCard(cardIdxs, 'attack');
+        this.playCard([...this.kozelSelectedIdxs], 'attack');
     }
 
     submitKozelDefense(action = 'discard') {
@@ -815,9 +854,7 @@ class OnlinePokerGame {
         const attackCount = (this.gameState.cardsOnTable || []).filter(e => !e.trickComplete).length;
         if (!Array.isArray(this.kozelSelectedIdxs) || this.kozelSelectedIdxs.length !== attackCount) return;
 
-        const cardIdxs = [...this.kozelSelectedIdxs];
-        this.resetKozelSelection();
-        this.playCard(cardIdxs, action);
+        this.playCard([...this.kozelSelectedIdxs], action);
     }
 
     canKozelBeatAllFromSelection() {
@@ -898,6 +935,8 @@ class OnlinePokerGame {
     createCardElement({ playerIdx, card }, order, group = '') {
         const player = this.gameState.players[playerIdx];
         const node = document.createElement('div');
+        node.dataset.card = card.rank + card.suit;
+        node.dataset.player = String(playerIdx);
         const details = [player.name, playingCardName(card), group, 'Порядок ' + (order + 1)];
         if (player.isDealer) details.push('Дилер');
         if (card.jokerPower) details.push(card.jokerPower === 'high' ? 'Старший джокер' : 'Младший джокер');

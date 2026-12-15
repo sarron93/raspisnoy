@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const TestElement = require('./helpers/element');
-const source = ['card-face.js', 'transport.js', 'game.js'].map(file =>
+const source = ['card-face.js', 'transport.js', 'motion.js', 'game.js'].map(file =>
     fs.readFileSync(path.join(__dirname, '../public', file), 'utf8')).join('\n');
 const playerName = '& "Лев"';
 

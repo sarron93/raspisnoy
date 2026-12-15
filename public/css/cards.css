@@ -73,3 +73,10 @@
 .hand-full { --card-w: clamp(68px, 6vw, 102px); }
 .hand-hidden-message { margin: auto; color: var(--muted); font: italic 17px/1.5 var(--serif); text-align: center; }
 .hand:empty { height: 75px; }
+.in-hand { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+/* A finger on a playable card drags it instead of scrolling the page. */
+.in-hand[data-legal="true"] { touch-action: none; }
+.in-hand.is-dragged { z-index: 5; transition: none; }
+.app:has(.is-dragged) { overflow: clip; }
+.card-flights { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.card-flight { position: absolute; }

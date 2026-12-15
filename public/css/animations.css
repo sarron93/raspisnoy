@@ -1,15 +1,13 @@
-@keyframes roundFinishedSlide {
+@keyframes appear {
     from { opacity: 0; }
     to { opacity: 1; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
     .in-hand { transition: transform 140ms ease-out; }
-    .round-finished-notification { animation: roundFinishedSlide 180ms ease-out; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .round-finished-notification { animation: none !important; }
+    .screen.active, .round-finished-notification, .room-connection-notice, .player-waiting.is-new, dialog[open] {
+        animation: appear 180ms ease-out;
+    }
 }
 
 @media (hover: hover) {

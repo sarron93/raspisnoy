@@ -19,7 +19,7 @@ function page(hand, changes = {}) {
         },
         crypto, AbortController, console: { log() {} }, setTimeout() {}, clearTimeout() {},
     });
-    for (const file of ['card-face.js', 'transport.js']) {
+    for (const file of ['card-face.js', 'transport.js', 'motion.js']) {
         vm.runInContext(fs.readFileSync(path.join(__dirname, '../public', file), 'utf8'), session);
     }
     const game = vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/game.js'), 'utf8') + '\ngame', session);

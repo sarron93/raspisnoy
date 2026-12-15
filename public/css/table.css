@@ -83,3 +83,4 @@ dialog::backdrop { background:#09130fbf }
 .kozel-played { flex: 0 0 var(--pile-w); }
 .kozel-played + .kozel-played { margin-left: calc(var(--pile-w) * -.48); }
 .kozel-trick-winner { flex-basis: 100%; color: #f0d496; }
+.kozel-pile-cards.is-moving { overflow: visible; }
