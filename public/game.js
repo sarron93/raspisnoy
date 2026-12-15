@@ -71,6 +71,7 @@ class OnlinePokerGame {
             startBtn: () => this.startGame(),
             leaveRoomBtn: () => this.leaveRoom(),
             newGameBtn: () => location.reload(),
+            toMenuBtn: () => this.transport.returnToMenu('', true),
         };
         for (const [id, onClick] of Object.entries(buttons)) document.getElementById(id).onclick = onClick;
 
