@@ -214,12 +214,10 @@ class OnlinePokerGame {
         const notice = document.getElementById('roomConnectionNotice');
         notice.textContent = message;
         notice.hidden = !message;
-        if (this.gameState?.gamePaused && !recovering) {
+        if (message) {
             const menu = this.textElement('button', 'В меню', 'room-join-btn');
             menu.type = 'button';
-            menu.onclick = () => {
-                if (this.gameState?.gamePaused) this.transport.returnToMenu('', true);
-            };
+            menu.onclick = () => this.transport.returnToMenu('', true);
             notice.append(menu);
         }
         const blocked = Boolean(message || session?.pending);
@@ -360,7 +358,7 @@ class OnlinePokerGame {
         list.replaceChildren(this.textElement('h2', 'Игроки'));
         this.gameState.players.forEach((player, idx) => {
             const div = document.createElement('div');
-            div.className = 'player-waiting';
+            div.className = 'player-waiting' + (player.isConnected ? '' : ' is-away');
             div.append(this.textElement('span', player.name));
             if (idx === this.playerIdx) div.appendChild(this.textElement('small', ' · Вы'));
             if (player.isDealer) div.appendChild(this.textElement('small', ' · Сдающий'));
@@ -371,7 +369,7 @@ class OnlinePokerGame {
         this.updateRoomSettings();
 
         const startBtn = document.getElementById('startBtn');
-        if (this.playerIdx === 0 && this.gameState.players.length >= 2) {
+        if (this.playerIdx === 0 && this.gameState.players.filter(player => player.isConnected).length >= 2) {
             startBtn.classList.remove('hidden');
         } else {
             startBtn.classList.add('hidden');

@@ -80,6 +80,7 @@ input[type=checkbox] { accent-color: var(--gold); }
 .mode-item { display: flex; align-items: center; gap: 10px; min-height: 34px; }
 .mode-item input { width: 18px; height: 18px; margin: 0; }
 .mode-help { font-size: 13px; margin-top: 14px; }
+.player-waiting.is-away { opacity: .45; }
 .player-waiting, .leaderboard-item { padding: 13px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .waiting-actions { display: flex; gap: 14px; align-items: center; margin-top: 17px; }
 .waiting-text { font-size: 14px; }

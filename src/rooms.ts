@@ -18,7 +18,6 @@ export type Command = { kind: string; version: number; actionId: string; data: P
 
 const ROOM_TTL = 24 * 60 * 60 * 1000;
 const OFFLINE_AFTER = 90_000;
-const HEARTBEAT = 15_000;
 
 function entry(data: Record<string, unknown>): Entry {
     const playerName = typeof data.playerName === 'string' ? data.playerName.trim() : '';
@@ -49,48 +48,44 @@ async function lockRoom(tx: Tx, roomId: string, now: number) {
     if (room.expiresAt.getTime() <= now) throw new RequestError(410, 'expired', 'Срок хранения комнаты истёк');
     const { state, version, transitionAt } = room.game;
     const match = new Match(restoreGame(state), version, transitionAt);
-    return { match, players: room.players, roomId, version, expiresAt: room.expiresAt.getTime() };
+    const { players, maxPlayers } = room;
+    return { match, players, maxPlayers, roomId, version, expiresAt: room.expiresAt.getTime() };
 }
 
 type LockedRoom = Awaited<ReturnType<typeof lockRoom>>;
+export type Table = Pick<LockedRoom, 'match' | 'players' | 'roomId' | 'expiresAt'> & { changed: boolean };
 
-async function refreshPresence(tx: Tx, room: LockedRoom, visitorId: string, now: number) {
-    const { match, players } = room;
-    const waiting = match.game.gameState === 'waiting';
-    const expired: string[] = [];
-    for (const seat of players) {
-        const visiting = seat.id === visitorId;
-        const age = now - seat.lastSeenAt.getTime();
-        const online = visiting || age < OFFLINE_AFTER;
-        if (!online && waiting) {
-            expired.push(seat.id);
-            continue;
-        }
-        if (!online) match.offline.add(seat.id);
-        const changed = seat.connected !== online;
-        if (changed || (visiting && age >= HEARTBEAT)) {
-            await tx.roomPlayer.update({
-                where: { id: seat.id },
-                data: { connected: online, lastSeenAt: visiting ? new Date(now) : undefined },
-            });
-            if (changed) match.version++;
-        }
-    }
-    if (expired.length) {
-        await tx.roomPlayer.deleteMany({ where: { id: { in: expired } } });
-        match.game.players = match.game.players.filter(player => !expired.includes(player.playerId));
-        match.version++;
-    }
-    match.advance(now);
+async function dropSeats(tx: Tx, room: LockedRoom, ids: string[]) {
+    if (!ids.length) return;
+    const { match } = room;
+    await tx.roomPlayer.deleteMany({ where: { id: { in: ids } } });
+    room.players = room.players.filter(seat => !ids.includes(seat.id));
+    match.game.players = match.game.players.filter(player => !ids.includes(player.playerId));
+    for (const id of ids) match.offline.delete(id);
+    match.version++;
 }
 
-async function save(tx: Tx, room: LockedRoom, now: number, activity: boolean) {
-    const { match, roomId } = room;
-    if (match.version === room.version) return;
-    if (match.game.players.length === 0) {
+// A waiting room keeps the seats of absent guests until someone needs the place.
+function absentGuests({ match, players }: LockedRoom) {
+    const hostId = match.game.players[0]?.playerId;
+    return players.filter(seat => match.offline.has(seat.id) && seat.id !== hostId)
+        .sort((a, b) => a.lastSeenAt.getTime() - b.lastSeenAt.getTime())
+        .map(seat => seat.id);
+}
+
+async function save(tx: Tx, room: LockedRoom, now: number, activity: boolean): Promise<Table> {
+    const { match, players, roomId } = room;
+    const changed = match.version !== room.version;
+    if (changed && match.game.players.length === 0) {
         await tx.room.delete({ where: { id: roomId } });
-        return;
+    } else if (changed) {
+        await saveGame(tx, room, now, activity);
     }
+    return { match, players, roomId, expiresAt: room.expiresAt, changed };
+}
+
+async function saveGame(tx: Tx, room: LockedRoom, now: number, activity: boolean) {
+    const { match, roomId } = room;
     const phase = match.game.gameState;
     if (activity) room.expiresAt = now + ROOM_TTL;
     await tx.room.update({
@@ -110,13 +105,14 @@ async function save(tx: Tx, room: LockedRoom, now: number, activity: boolean) {
 }
 
 export class Rooms {
+    // Tells whether a seat has an open connection. Set by the socket layer.
+    isLive: (playerId: string) => boolean = () => false;
+
     constructor(private db: PrismaClient, private clock: () => number = Date.now) {}
 
     async lobby() {
-        const now = this.clock();
-        const live = new Date(now - OFFLINE_AFTER);
-        const active = { expiresAt: { gt: new Date(now) }, phase: { not: 'finished' } };
-        const online = { lastSeenAt: { gt: live } };
+        const active = { expiresAt: { gt: new Date(this.clock()) }, phase: { not: 'finished' } };
+        const online = { connected: true };
         const [waiting, activeRooms, totalPlayersConnected] = await Promise.all([
             this.db.room.findMany({
                 where: { ...active, phase: 'waiting', players: { some: online } },
@@ -136,6 +132,41 @@ export class Rooms {
         return { rooms, stats: { activeRooms, totalPlayersConnected } };
     }
 
+    view({ match, expiresAt }: Table, playerId: string) {
+        const { transitionAt, ...state } = match.view(playerId);
+        // A countdown, not a date: the clock on the player's device may be wrong.
+        const transitionIn = transitionAt === null ? null : Math.max(0, transitionAt - this.clock());
+        return { ...state, transitionIn, expiresAt };
+    }
+
+    // When the table next needs attention without a command from a player.
+    nextDeadline({ match, players }: Table) {
+        if (match.game.gameState === 'finished') return null;
+        const deadlines = players.filter(seat => seat.connected && !this.isLive(seat.id))
+            .map(seat => seat.lastSeenAt.getTime() + OFFLINE_AFTER);
+        if (match.transitionAt && !match.paused) deadlines.push(match.transitionAt.getTime());
+        return deadlines.length ? Math.max(0, Math.min(...deadlines) - this.clock()) : null;
+    }
+
+    private async refreshPresence(tx: Tx, room: LockedRoom, visitorId: string | null, now: number) {
+        const { match, players } = room;
+        for (const seat of players) {
+            const visiting = seat.id === visitorId;
+            const live = this.isLive(seat.id);
+            const online = visiting || live || now - seat.lastSeenAt.getTime() < OFFLINE_AFTER;
+            if (!online) match.offline.add(seat.id);
+            const changed = seat.connected !== online;
+            if (!changed && (!visiting || live)) continue;
+            seat.connected = online;
+            if (visiting) seat.lastSeenAt = new Date(now);
+            await tx.roomPlayer.update({
+                where: { id: seat.id }, data: { connected: online, lastSeenAt: seat.lastSeenAt },
+            });
+            if (changed) match.version++;
+        }
+        match.advance(now);
+    }
+
     async enter(tokenHash: string, data: Record<string, unknown>, id?: string) {
         const options = entry(data);
         return this.db.$transaction(async tx => {
@@ -146,100 +177,111 @@ export class Rooms {
             const playerId = existing?.id ?? randomUUID();
             const roomId = existing?.roomId ?? id ?? randomBytes(3).toString('hex').toUpperCase();
             const seat = { id: playerId, tokenHash, lastSeenAt: new Date(now) };
-            let match: Match;
-            let expiresAt = now + ROOM_TTL;
             if (!existing && !id) {
                 const game = options.gameType === 'kozel'
                     ? new KozelGame(roomId, options.shuffleMode)
                     : new PokerGame(roomId, options.maxPlayers, options.shuffleMode);
                 if (game instanceof PokerGame) game.testMode = options.testMode;
                 checkResult(game.addPlayer(playerId, options.playerName));
-                match = new Match(game, 1, null);
-                await tx.room.create({ data: {
-                    id: roomId, gameType: options.gameType, maxPlayers: options.maxPlayers,
-                    testMode: options.testMode, shuffleMode: options.shuffleMode, expiresAt: new Date(expiresAt),
-                    players: { create: seat }, game: { create: { state: serializeGame(game) } },
-                } });
-            } else {
-                if (id && id !== roomId) throw invalidSession();
-                const room = await lockRoom(tx, roomId, now);
-                match = room.match;
-                if (match.game.gameType !== options.gameType) {
-                    throw new RequestError(422, 'wrong_game', 'Эта комната создана для другой игры');
-                }
-                await refreshPresence(tx, room, playerId, now);
-                if (!existing) {
-                    checkResult(match.game.addPlayer(playerId, options.playerName));
-                    await tx.roomPlayer.create({ data: { ...seat, roomId } });
-                    match.version++;
-                }
-                await save(tx, room, now, !existing);
-                expiresAt = room.expiresAt;
+                const expiresAt = now + ROOM_TTL;
+                const { players } = await tx.room.create({
+                    data: {
+                        id: roomId, gameType: options.gameType, maxPlayers: options.maxPlayers,
+                        testMode: options.testMode, shuffleMode: options.shuffleMode, expiresAt: new Date(expiresAt),
+                        players: { create: seat }, game: { create: { state: serializeGame(game) } },
+                    },
+                    include: { players: true },
+                });
+                const table: Table = { roomId, match: new Match(game, 1, null), players, expiresAt, changed: true };
+                return { table, playerId };
             }
-            const state = { ...match.view(playerId), expiresAt };
-            return { roomId, playerIdx: state.playerIdx, state };
+            if (id && id !== roomId) throw invalidSession();
+            const room = await lockRoom(tx, roomId, now);
+            const { match } = room;
+            if (match.game.gameType !== options.gameType) {
+                throw new RequestError(422, 'wrong_game', 'Эта комната создана для другой игры');
+            }
+            await this.refreshPresence(tx, room, playerId, now);
+            if (!existing) {
+                if (match.game.gameState === 'waiting' && room.players.length >= room.maxPlayers) {
+                    await dropSeats(tx, room, absentGuests(room).slice(0, 1));
+                }
+                checkResult(match.game.addPlayer(playerId, options.playerName));
+                room.players.push(await tx.roomPlayer.create({ data: { ...seat, roomId } }));
+                match.version++;
+            }
+            return { table: await save(tx, room, now, !existing), playerId };
         });
     }
 
-    // Most polls require one indexed query and no snapshot decoding, locks or writes.
-    private async unchanged(roomId: string, hash: string, version: number, now: number) {
-        const rows = await this.db.$queryRaw`
-            SELECT 1 FROM games g
-            JOIN rooms r ON r.id = g.room_id
-            JOIN room_players p ON p.room_id = g.room_id
-            WHERE g.room_id = ${roomId} AND g.version = ${version}
-              AND r.expires_at > ${new Date(now)}
-              AND p.token_hash = ${hash} AND p.connected AND p.last_seen_at > ${new Date(now - HEARTBEAT)}
-              AND (g.transition_at IS NULL OR g.transition_at > ${new Date(now)} OR EXISTS (
-                  SELECT 1 FROM room_players away WHERE away.room_id = g.room_id AND NOT away.connected
-              ))
-              AND NOT EXISTS (
-                  SELECT 1 FROM room_players other WHERE other.room_id = g.room_id
-                  AND other.connected AND other.last_seen_at <= ${new Date(now - OFFLINE_AFTER)}
-              )`;
-        return Array.isArray(rows) && rows.length === 1;
-    }
-
-    async state(roomId: string, hash: string, version?: number) {
-        if (version !== undefined && await this.unchanged(roomId, hash, version, this.clock())) return null;
-        return this.access(roomId, hash, version);
+    async resume(roomId: string, hash: string) {
+        return this.access(roomId, hash);
     }
 
     async act(roomId: string, hash: string, command: Command) {
-        return this.access(roomId, hash, undefined, command);
+        return this.access(roomId, hash, command);
     }
 
-    private async access(roomId: string, hash: string, knownVersion?: number, command?: Command) {
+    private async access(roomId: string, hash: string, command?: Command) {
         return this.db.$transaction(async tx => {
             const now = this.clock();
             const room = await lockRoom(tx, roomId, now);
             const seat = room.players.find(player => player.tokenHash === hash);
             if (!seat) throw invalidSession();
-            await refreshPresence(tx, room, seat.id, now);
+            const playerId = seat.id;
+            await this.refreshPresence(tx, room, playerId, now);
             const { match } = room;
 
             if (command) {
                 const { kind, version, actionId, data } = command;
-                const key = { roomId, playerId: seat.id, actionId };
+                const key = { roomId, playerId, actionId };
                 const previous = await tx.gameAction.findUnique({ where: { roomId_playerId_actionId: key } });
                 if (previous) {
                     if (kind !== previous.kind || !isDeepStrictEqual(data, previous.data)) {
                         throw new RequestError(409, 'action_conflict', 'Идентификатор команды уже использован');
                     }
-                    await save(tx, room, now, false);
-                    return { ...match.view(seat.id), expiresAt: room.expiresAt };
+                    return { table: await save(tx, room, now, false), playerId };
                 }
                 if (version !== match.version) {
                     throw new RequestError(409, 'stale_state', 'Состояние стола изменилось. Обновите ход.');
                 }
-                match.command(seat.id, kind, data, now);
+                if (kind === 'start') await dropSeats(tx, room, absentGuests(room));
+                match.command(playerId, kind, data, now);
                 await tx.gameAction.create({ data: { ...key, kind, data, version: match.version } });
-                if (kind === 'leave') await tx.roomPlayer.delete({ where: { id: seat.id } });
+                if (kind === 'leave') {
+                    await tx.roomPlayer.delete({ where: { id: playerId } });
+                    room.players = room.players.filter(player => player.id !== playerId);
+                }
             }
-            await save(tx, room, now, Boolean(command));
-            if (command?.kind === 'leave' || knownVersion === match.version) return null;
-            return { ...match.view(seat.id), expiresAt: room.expiresAt };
+            return { table: await save(tx, room, now, Boolean(command)), playerId };
         });
+    }
+
+    // Runs due transitions and notices absent players. A closed connection starts the countdown.
+    async refresh(roomId: string, disconnectedId?: string): Promise<Table> {
+        return this.db.$transaction(async tx => {
+            const now = this.clock();
+            const room = await lockRoom(tx, roomId, now);
+            const seat = room.players.find(player => player.id === disconnectedId);
+            if (seat && !this.isLive(seat.id)) {
+                seat.lastSeenAt = new Date(now);
+                await tx.roomPlayer.update({ where: { id: seat.id }, data: { lastSeenAt: seat.lastSeenAt } });
+            }
+            await this.refreshPresence(tx, room, null, now);
+            return save(tx, room, now, false);
+        });
+    }
+
+    // A restart closes every connection. Players get the usual time to come back.
+    async recover() {
+        const now = new Date(this.clock());
+        const active = { expiresAt: { gt: now }, phase: { not: 'finished' } };
+        await this.db.roomPlayer.updateMany({ where: { connected: true, room: active }, data: { lastSeenAt: now } });
+        const rooms = await this.db.room.findMany({
+            where: { ...active, OR: [{ players: { some: { connected: true } } }, { game: { transitionAt: { not: null } } }] },
+            select: { id: true },
+        });
+        return rooms.map(room => room.id);
     }
 
     async removeExpired() {
