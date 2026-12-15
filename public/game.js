@@ -40,6 +40,7 @@ class OnlinePokerGame {
     constructor() {
         this.transport = new RoomTransport(this);
         this.motion = new TableMotion(this);
+        this.sounds = new TableSounds();
         this.gameType = 'poker';
         this.roomId = null;
         this.playerIdx = null;
@@ -326,6 +327,7 @@ class OnlinePokerGame {
     }
 
     applyRoomState(state) {
+        this.sounds.follow(this.gameState, state);
         this.gameState = state;
         this.gameType = state.gameType;
         this.roomId = state.roomId;
