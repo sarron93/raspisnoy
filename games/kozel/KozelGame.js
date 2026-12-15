@@ -25,6 +25,8 @@ class KozelGame {
         this.maxPlayers = 2;
         this.shuffleMode = shuffleMode;
         this.turnLimit = null;
+        // A player has stopped the game. An absent player stops it without this mark.
+        this.onPause = false;
 
         this.players = [];
         this.roundNumber = 0;

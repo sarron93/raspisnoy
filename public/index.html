@@ -109,7 +109,18 @@
               <button type="button" class="compact-scores" id="openScores" aria-haspopup="dialog">
                 <span class="score-icon" aria-hidden="true"></span>Счёт
               </button>
-              <button type="button" class="compact-scores" id="toMenuBtn">В меню</button>
+              <div class="table-menu">
+                <button type="button" class="compact-scores" id="openMenu" aria-expanded="false" aria-controls="tableMenu">Меню</button>
+                <div class="menu-list" id="tableMenu" hidden>
+                  <button type="button" id="pauseBtn">Поставить на паузу</button>
+                  <button type="button" id="soundBtn" aria-pressed="true">Звук <span class="tag" id="soundState"></span></button>
+                  <button type="button" id="rulesBtn">Правила игры</button>
+                  <button type="button" id="copyCodeBtn">Скопировать код <span class="tag" id="menuRoomCode"></span></button>
+                  <hr>
+                  <button type="button" id="toMenuBtn"><span>Выйти в меню<small>Место за столом сохранится</small></span></button>
+                  <button type="button" class="menu-exit" id="quitBtn"><span>Выйти из партии<small>За вас доиграет бот</small></span></button>
+                </div>
+              </div>
             </div>
           </div>
         </header>
@@ -148,6 +159,51 @@
           <div class="score-data" id="mobileScoreboard"></div>
           <p class="dialog-room">Комната <b id="dialogRoomCode"></b></p>
         </dialog>
+        <dialog id="quitDialog" aria-labelledby="quitDialogTitle">
+          <div class="dialog-head">
+            <h2 id="quitDialogTitle">Выйти из партии?</h2>
+            <button id="closeQuit" type="button" aria-label="Остаться в партии">×</button>
+          </div>
+          <p class="dialog-text">Ваше место и очки перейдут боту.</p>
+          <div class="dialog-actions">
+            <button type="button" class="btn btn-secondary" id="stayBtn">Остаться</button>
+            <button type="button" class="btn btn-primary" id="confirmQuit">Выйти</button>
+          </div>
+        </dialog>
+        <dialog class="rules" id="rulesDialog" aria-labelledby="rulesDialogTitle">
+          <div class="dialog-head">
+            <h2 id="rulesDialogTitle">Правила игры</h2>
+            <button id="closeRules" type="button" aria-label="Закрыть правила">×</button>
+          </div>
+          <div class="dialog-text" id="pokerRules">
+            <h3>Цель</h3>
+            <p>Точно угадать количество взяток (кроме Мизера и Хапок). Сдающий заявляет последним. Сумма заявок не может совпасть с числом карт на руках.</p>
+            <h3>Ход</h3>
+            <p>Есть масть хода — ходи ею. Нет масти — бей козырем. Нет ничего — сбрасывай любую.</p>
+            <h3>Джокер 6♠</h3>
+            <p><b>Первым ходом</b> закажите масть и выберите, старшую или младшую карту этой масти должны положить соперники. «По старшим» взятку берёт джокер. «По младшим» её берёт старшая из положенных карт или козырь, а если их нет, сам джокер. Пику козырь не бьёт.</p>
+            <p><b>В ответ на ход</b> выберите только силу. Старший джокер берёт взятку, младший проигрывает.</p>
+            <h3>Очки</h3>
+            <ul>
+              <li><b>Классика и Бескозырка.</b> Угадал: +10 за каждую взятку, угадал ноль: +5. Взял больше заявки: +1 за каждую взятку. Взял меньше: −10 за каждую недостающую.</li>
+              <li><b>Мизер.</b> Ни одной взятки: +20, иначе −10 за каждую взятку.</li>
+              <li><b>Слепая.</b> Как Классика, все очки ×2.</li>
+              <li><b>Хапки.</b> +20 за каждую взятку.</li>
+            </ul>
+          </div>
+          <div class="dialog-text" id="kozelRules">
+            <h3>Старшинство и очки</h3>
+            <p>6, 7, 8, 9, валет, дама, король, 10, туз. Туз 11, десятка 10, король 4, дама 3, валет 2, остальные 0.</p>
+            <h3>Ход</h3>
+            <p>Одна или несколько карт одной масти. Соперник отбивает каждую старшей картой той же масти или козырем, либо скидывает столько же карт. Пику бьёт только старшая пика или джокер. После каждой взятки игроки добирают до четырёх карт, первым добирает и ходит взявший взятку.</p>
+            <h3>Джокер 6♠</h3>
+            <p>Бьёт любую карту, а в атаке идёт с любой мастью и считается её тузом. Очков за него не дают.</p>
+            <h3>Комбинации</h3>
+            <p>«Молотка» — четыре карты одной масти, «Москва» — четыре карты на 41 очко и больше. Комбинацию можно объявить и вне очереди.</p>
+            <h3>Штраф за кон</h3>
+            <p>60 очков и больше — 0, от 31 до 59 — 2, от 1 до 30 — 4, ни одного очка — 6. При счёте 60:60 штраф за следующий кон удваивается. Партия идёт до 12 штрафных очков.</p>
+          </div>
+        </dialog>
       </div>
 
       <main id="resultsScreen" class="screen">
@@ -163,6 +219,7 @@
     <script src="card-face.js"></script>
     <script src="motion.js"></script>
     <script src="sounds.js"></script>
+    <script src="table-menu.js"></script>
     <script src="game.js"></script>
   </body>
 </html>

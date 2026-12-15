@@ -18,6 +18,8 @@ class OnlineGame {
         this.maxPlayers = maxPlayers;
         this.shuffleMode = shuffleMode;
         this.turnLimit = null;
+        // A player has stopped the game. An absent player stops it without this mark.
+        this.onPause = false;
         this.playedCards = [];
         this.players = [];
         this.gameState = 'waiting';

@@ -34,8 +34,12 @@ export class Match {
 
     constructor(public game: Engine, public version: number, public transitionAt: Date | null) {}
 
+    get started() {
+        return this.game.gameState !== 'waiting' && this.game.gameState !== 'finished';
+    }
+
     get paused() {
-        return this.absentIdx >= 0 && this.game.gameState !== 'waiting' && this.game.gameState !== 'finished';
+        return this.started && (this.game.onPause || this.absentIdx >= 0);
     }
 
     // The first player the table waits for. A bot plays for an absent player without a pause.
@@ -120,7 +124,7 @@ export class Match {
                 ...player, isConnected: !this.offline.has(game.players[index].playerId), isBot: game.players[index].bot,
             })),
             gamePaused: this.paused,
-            absence: this.paused ? {
+            absence: this.paused && this.absentIdx >= 0 ? {
                 playerIdx: this.absentIdx,
                 canDecide: this.deciderIdx === idx,
                 canRemove: game instanceof PokerGame && game.players.length > 2,
@@ -153,7 +157,7 @@ export class Match {
 
     private replaceAbsent(idx: number, data: CommandData): Result {
         const game = this.game;
-        if (!this.paused || data.playerIdx !== this.absentIdx) return { success: false, error: 'Игрок уже вернулся' };
+        if (!this.paused || this.absentIdx < 0 || data.playerIdx !== this.absentIdx) return { success: false, error: 'Игрок уже вернулся' };
         if (idx !== this.deciderIdx) throw new RequestError(403, 'not_host', 'Доступно только создателю комнаты');
         const absent = game.players[this.absentIdx];
         if (data.choice === 'bot') {
@@ -162,6 +166,18 @@ export class Match {
         }
         if (data.choice !== 'remove' || !(game instanceof PokerGame)) return { success: false, error: 'Неизвестный выбор' };
         return game.removePlayer(this.absentIdx);
+    }
+
+    // The seat stays at the table and a bot plays on with its cards and score.
+    // A new id cuts the person off from it.
+    private giveSeatToBot(idx: number) {
+        Object.assign(this.game.players[idx], { playerId: randomUUID(), bot: true });
+    }
+
+    private setPause(onPause: boolean): Result {
+        if (!this.started) return { success: false, error: 'Сейчас паузу поставить нельзя' };
+        this.game.onPause = onPause;
+        return { success: true };
     }
 
     private addBot(): Result {
@@ -182,29 +198,34 @@ export class Match {
 
     command(id: string, kind: string, data: CommandData, now: number) {
         const idx = this.playerIndex(id);
-        if (this.paused && kind !== 'absent') throw new RequestError(409, 'paused', 'Ждём возвращения игрока');
+        if (this.paused && !['absent', 'pause', 'unpause', 'leave'].includes(kind)) throw new RequestError(409, 'paused', 'Игра на паузе');
         if (['start', 'settings', 'addBot', 'removeBot'].includes(kind) && idx !== 0) {
             throw new RequestError(403, 'not_host', 'Доступно только создателю комнаты');
         }
 
         const game = this.game;
         if (kind === 'leave') {
-            if (game.gameState !== 'waiting') {
-                throw new RequestError(422, 'already_started', 'Игра уже началась');
-            }
-            game.players.splice(idx, 1);
-            // The first player is the creator of the room, so it must be a person.
-            const next = game.players.findIndex(player => !player.bot);
-            if (next > 0) game.players.unshift(...game.players.splice(next, 1));
+            if (game.gameState === 'finished') throw new RequestError(422, 'finished', 'Партия уже закончилась');
+            if (this.started) this.giveSeatToBot(idx);
+            else this.leaveWaitingRoom(idx);
         } else {
             checkResult(kind === 'absent' ? this.replaceAbsent(idx, data) : this.play(idx, kind, data));
         }
         this.touch(now);
     }
 
+    private leaveWaitingRoom(idx: number) {
+        const { players } = this.game;
+        players.splice(idx, 1);
+        // The first player is the creator of the room, so it must be a person.
+        const next = players.findIndex(player => !player.bot);
+        if (next > 0) players.unshift(...players.splice(next, 1));
+    }
+
     private play(idx: number, kind: string, data: CommandData): Result {
         const game = this.game;
         if (kind === 'start') return game.startGame();
+        if (kind === 'pause' || kind === 'unpause') return this.setPause(kind === 'pause');
         if (kind === 'addBot') return this.addBot();
         if (kind === 'removeBot') return this.removeBot(data.playerIdx);
         if (game instanceof PokerGame) {

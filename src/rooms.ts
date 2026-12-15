@@ -80,8 +80,6 @@ async function lockRoom(tx: Tx, roomId: string, now: number) {
     return { match, players, maxPlayers, roomId, version, expiresAt: room.expiresAt.getTime() };
 }
 
-const isStarted = ({ game }: Match) => game.gameState !== 'waiting' && game.gameState !== 'finished';
-
 function checkNameIsFree({ game }: Match, name: string, seatId?: string) {
     // A bot may have the same name: the table marks bots.
     if (game.players.some(player => !player.bot && player.playerId !== seatId && sameName(player.name, name))) {
@@ -272,7 +270,7 @@ export class Rooms {
             const { match } = room;
             await this.refreshPresence(tx, room, playerId, now);
             // Only the code opens a started game. The public list is for the rooms that still wait.
-            if (!existing && door.roomId && isStarted(match)) {
+            if (!existing && door.roomId && match.started) {
                 const seats = this.freeSeats(match);
                 if (!seats.length) throw new RequestError(409, 'no_seats', 'Свободных мест за столом нет');
                 const claim = this.claim(match, options.playerName, data.playerIdx);
@@ -297,7 +295,7 @@ export class Rooms {
             await this.refreshPresence(tx, room, null, now);
             const { match } = room;
             const playerIdx = match.game.players.findIndex(player => player.playerId === seatId);
-            if (!isStarted(match) || !this.claim(match, playerName, playerIdx)) throw seatTaken();
+            if (!match.started || !this.claim(match, playerName, playerIdx)) throw seatTaken();
             const playerId = randomUUID();
             match.takeSeat(seatId, playerId, playerName);
             match.touch(now);
@@ -338,7 +336,9 @@ export class Rooms {
                 }
                 // Both players close the summary at about the same time. One must not cancel the other.
                 const closing = kind === 'continue' && match.game.gameState === 'roundEnd';
-                if (version !== match.version && !closing) {
+                // These do not depend on the cards, and the table may change while the player opens the menu.
+                const anytime = closing || ['pause', 'unpause', 'leave'].includes(kind);
+                if (version !== match.version && !anytime) {
                     throw new RequestError(409, 'stale_state', 'Состояние стола изменилось. Обновите ход.');
                 }
                 if (kind === 'start') await dropSeats(tx, room, absentGuests(room));

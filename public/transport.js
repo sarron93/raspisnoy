@@ -1,7 +1,9 @@
 const ROOM_STORAGE = 'raspisnoy.room';
 const SAVED_SEAT_PREFIX = 'raspisnoy.seat.';
 const REPLY_TIMEOUT = 5000;
-const ROOM_COMMANDS = ['create', 'join', 'settings', 'start', 'bid', 'play', 'joker', 'combo', 'continue', 'leave', 'absent', 'addBot', 'removeBot'];
+const ROOM_COMMANDS = ['create', 'join', 'settings', 'start', 'bid', 'play', 'joker', 'combo', 'continue', 'leave', 'absent', 'addBot', 'removeBot', 'pause', 'unpause'];
+// What a player may do while the game is on pause.
+const PAUSE_COMMANDS = ['absent', 'unpause', 'leave'];
 
 function randomHex(bytes) {
     // getRandomValues is also available on HTTP origins such as a LAN address.
@@ -171,8 +173,7 @@ class RoomTransport {
     }
 
     command(name, data = {}) {
-        // The only thing to decide during a pause is what to do without the absent player.
-        if (name === 'absent' ? !this.game.canSend() : !this.game.canAct()) return;
+        if (PAUSE_COMMANDS.includes(name) ? !this.game.canSend() : !this.game.canAct()) return;
         const pending = { name, data, version: this.game.gameState.version, actionId: randomHex(16) };
         this.submit({ ...this.session, pending });
     }

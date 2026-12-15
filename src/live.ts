@@ -45,7 +45,7 @@ function readDoor({ roomId, publicId }: Payload): Door {
 
 // What each command may carry. Nothing else reaches the game or the action log.
 const COMMAND_FIELDS: Record<string, string[]> = {
-    start: [], leave: [], continue: [],
+    start: [], leave: [], continue: [], pause: [], unpause: [],
     settings: ['modeKeys'],
     addBot: [],
     removeBot: ['playerIdx'],

@@ -73,7 +73,6 @@ class OnlinePokerGame {
             startBtn: () => this.startGame(),
             leaveRoomBtn: () => this.leaveRoom(),
             newGameBtn: () => location.reload(),
-            toMenuBtn: () => this.transport.returnToMenu('', true),
         };
         for (const [id, onClick] of Object.entries(buttons)) document.getElementById(id).onclick = onClick;
 
@@ -81,6 +80,7 @@ class OnlinePokerGame {
         document.getElementById('openScores').onclick = () => scores.showModal();
         this.makeClosable(scores, 'closeScores');
         this.makeClosable(document.getElementById('seatDialog'), 'closeSeats');
+        this.menu = new TableMenu(this);
     }
 
     makeClosable(dialog, buttonId) {
@@ -274,6 +274,7 @@ class OnlinePokerGame {
     updateRoomAvailability() {
         let message = '';
         let absence = null;
+        let resumable = false;
         const { session, recovering, waiting, seatRequests } = this.transport;
         if (session && recovering) {
             message = 'Восстанавливаем соединение с комнатой…';
@@ -281,7 +282,8 @@ class OnlinePokerGame {
             message = 'Ждём, пока вас пустят за стол…';
         } else if (this.gameState?.gamePaused) {
             absence = this.gameState.absence;
-            message = `Игра на паузе. Ждём возвращения игрока ${this.gameState.players[absence.playerIdx].name}.`;
+            message = absence ? `Игра на паузе. Ждём возвращения игрока ${this.gameState.players[absence.playerIdx].name}.` : 'Игра на паузе.';
+            resumable = !absence;
         }
         const notice = document.getElementById('roomConnectionNotice');
         notice.textContent = message;
@@ -303,6 +305,7 @@ class OnlinePokerGame {
                 addButton('Заменить ботом', () => decide('bot')).disabled = !this.canSend();
                 if (canRemove) addButton('Играть без игрока', () => decide('remove')).disabled = !this.canSend();
             }
+            if (resumable) addButton('Продолжить', () => this.transport.command('unpause')).disabled = !this.canSend();
             addButton('В меню', () => this.transport.returnToMenu('', true));
         }
         if (seat) {
@@ -320,8 +323,7 @@ class OnlinePokerGame {
         const joker = document.getElementById('jokerChoiceModal');
         if (joker) joker.inert = blocked;
         if (message) {
-            const scores = document.getElementById('scoreDialog');
-            if (scores?.open) scores.close();
+            this.closeTableDialogs();
             joker?.remove();
         }
     }
@@ -436,9 +438,16 @@ class OnlinePokerGame {
         this.transport.command('play', { cardIdx: isKozel ? cardIdxs : cardIdxs[0], action });
     }
 
+    closeTableDialogs() {
+        this.menu.close();
+        for (const id of ['scoreDialog', 'quitDialog', 'rulesDialog']) {
+            const dialog = document.getElementById(id);
+            if (dialog.open) dialog.close();
+        }
+    }
+
     showScreen(screenId) {
-        const scores = document.getElementById('scoreDialog');
-        if (screenId !== 'gameScreen' && scores?.open) scores.close();
+        if (screenId !== 'gameScreen') this.closeTableDialogs();
         if (document.getElementById(screenId).classList.contains('active')) return;
         document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
         document.getElementById(screenId).classList.add('active');
@@ -607,7 +616,7 @@ class OnlinePokerGame {
         const name = state.players[current] ? playerLabel(state.players[current]) : 'Соперник';
         const title = kozel ? 'Козёл' : state.mode?.split(' ').slice(1).join(' ') || state.mode;
         document.getElementById('gameBrand').textContent = kozel ? 'Козёл' : 'Расписной покер';
-        for (const id of ['gameRoomCode', 'dialogRoomCode']) document.getElementById(id).textContent = state.roomId;
+        for (const id of ['gameRoomCode', 'dialogRoomCode', 'menuRoomCode']) document.getElementById(id).textContent = state.roomId;
         document.getElementById('gamePlayerCount').textContent = countLabel(online, 'игрок', 'игрока', 'игроков') + ' онлайн';
         document.getElementById('modeBar').textContent = title;
         const round = document.getElementById('progressBar');

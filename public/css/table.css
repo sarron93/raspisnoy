@@ -46,6 +46,13 @@ dialog::backdrop { background:#09130fbf }
 .dialog-room b { color:var(--cream) }
 .dialog-head { justify-content:space-between; margin-bottom:16px }
 .dialog-head button { border:1px solid #64715e; border-radius:50%; width:var(--control-s); height:var(--control-s); background:transparent; font-size:var(--heading); line-height:1 }
+.dialog-text { color: #c4cfbf; font-size: var(--text-m); line-height: 1.5; }
+.dialog-text h3 { margin: 16px 0 4px; color: var(--cream); font-size: var(--text-l); }
+.dialog-text h3:first-child { margin-top: 0; }
+.dialog-text p + p, .dialog-text li + li { margin-top: 8px; }
+.dialog-text ul { margin: 0; padding-left: 16px; }
+.dialog-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 24px; }
+.rules { width: min(560px, calc(100% - 34px)); max-height: calc(100svh - 34px); overflow-y: auto; overscroll-behavior: contain; }
 
 .score-data :is(th, td) { white-space: nowrap; }
 .score-data td:first-child { max-width: 9em; overflow: hidden; text-overflow: ellipsis; }

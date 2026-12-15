@@ -215,3 +215,16 @@ test('a player who leaves the waiting room frees the seat and passes the control
     await until(() => third.pushed?.gameState === 'bidding', 'deal for the other player');
     assert.deepEqual([guest.state.hand, third.pushed.hand], [[], []]);
 });
+
+test('a person leaves a started game for good, and the room goes when nobody is left', async t => {
+    const { db, table } = await environment(t);
+    const [host, guest] = await table(['Оля', 'Петя']);
+    await host.act('start');
+    const { roomId } = host.state;
+    assert.deepEqual(await guest.act('leave'), { left: true });
+    assert.equal((await guest.resume()).error.status, 401);
+    await until(() => host.pushed?.players[1].isBot, 'bot in the seat');
+    assert.equal(await db.roomPlayer.count({ where: { roomId } }), 1);
+    assert.deepEqual(await host.act('leave'), { left: true });
+    assert.equal(await db.room.count({ where: { id: roomId } }), 0);
+});
