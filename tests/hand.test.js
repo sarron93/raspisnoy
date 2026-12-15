@@ -60,19 +60,20 @@ test('one legal follower is preselected, a stale confirmation cannot play in the
     assert.equal(sent().length, 0);
 });
 
-test('the 18-card hand retains every card, both rank corners and a distinct joker', () => {
+test('the 18-card hand retains every card, its rank and suit, and a distinct joker', () => {
     const { playerHand, render } = page(fullHand());
     render();
     const buttons = cards(playerHand);
     assert.equal(buttons.length, 18);
     assert.ok(playerHand.classList.contains('hand-full'));
     assert.match(buttons[0].getAttribute('aria-label'), /джокер/i);
-    assert.equal(buttons[0].byClass('corner')[0].textContent, '6♠');
-    const ten = buttons.find(button => button.textContent.includes('10♦'));
-    assert.equal(ten.byClass('pip').length, 10);
-    for (const rank of ['J', 'Q', 'K', 'A']) {
-        assert.ok(buttons.some(button => button.textContent.includes(rank + '♠')));
+    assert.equal(buttons[0].byClass('cap').length, 1);
+    assert.equal(buttons.slice(1).flatMap(button => button.byClass('cap')).length, 0);
+    for (const button of buttons) {
+        assert.equal(button.byClass('index')[0].textContent + button.dataset.card.slice(-1), button.dataset.card);
+        assert.equal(button.byClass('big-suit').length, 1);
     }
+    assert.equal(new Set(buttons.map(button => button.dataset.card)).size, 18);
 });
 
 test('the layout follows the remaining hand and returns to a single row and then a fan', () => {

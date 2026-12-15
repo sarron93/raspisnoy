@@ -1,14 +1,14 @@
 .mast { border-bottom: 1px solid var(--line); background: #101915 }
-.mast-inner, .game-main { width: min(100% - 88px, 1440px); margin: 0 auto }
+.mast-inner, .game-main { width: min(100% - 48px, 1440px); margin: 0 auto }
 .mast-inner { height: 72px; display: flex; align-items: center; justify-content: space-between }
 .brand, .connection, .room, .online, .section-title, .table-state, .your-seat, .hand-status, .action, .compact-scores, .dialog-head { display: flex; align-items: center }
-.brand { gap: 13px; font: 24px/1 var(--serif); letter-spacing: -.7px }
+.brand { gap: 12px; font: var(--heading)/1 var(--serif); letter-spacing: -.7px }
 .brand-mark { width: 35px; height: 41px; display: grid; place-items: center; font: 50px/.8 Georgia, serif; color: var(--gold); position: relative; transform: translateY(-2px) }
 .brand-mark::after { content: '✦'; position: absolute; top: 16px; left: 12px; font: 13px/1 Georgia,serif; color: #23332a }
-.connection { gap: 20px; font-size: 13px }
-.room { gap: 9px; color: var(--muted) }
-.room b { color: var(--cream); letter-spacing: 1.4px; font-size: 12px; font-weight: 600 }
-.online { gap: 9px; padding-left: 20px; border-left: 1px solid var(--line); color: #c4cfbf }
+.connection { gap: 24px; font-size: var(--text-m) }
+.room { gap: 8px; color: var(--muted) }
+.room b { color: var(--cream); letter-spacing: 1.4px; font-size: var(--text-m); font-weight: 600 }
+.online { gap: 8px; padding-left: 24px; border-left: 1px solid var(--line); color: #c4cfbf }
 .dot { width: 7px; height: 7px; background: #87ae83; border-radius: 50%; display: inline-block; flex: none }
-.compact-scores { background:transparent; color:#e7d4a9; border:1px solid #5a5e47; height:32px; border-radius:5px; gap:6px; padding:0 10px; font-size:12px }
+.compact-scores { background:transparent; color:#e7d4a9; border:1px solid #5a5e47; height:var(--control-s); border-radius:5px; gap:8px; padding:0 12px; font-size:var(--text-m); white-space:nowrap }
 .score-icon { width:14px; height:12px; background:linear-gradient(to top,#ccb381 0 100%) 0 100%/3px 45%,linear-gradient(to top,#ccb381 0 100%) 5px 100%/3px 95%,linear-gradient(to top,#ccb381 0 100%) 10px 100%/3px 67%; background-repeat:no-repeat }

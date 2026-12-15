@@ -3,21 +3,20 @@
 .seat.west, .seat.east { top:52%; transform:translateY(-50%) }
 .seat.west { left:0 }
 .seat.east { right:0 }
-.seat-art { height:49px; width:62px; position: relative; display:grid; place-items:center }
-.avatar { width:45px; height:45px; border-radius:50%; display:grid; place-items:center; font:italic 24px/.95 var(--serif); border:2px solid #dac79f; outline:3px solid #1e3027; box-shadow:inset 0 0 0 2px var(--avatar), inset 0 0 0 3px #ffffff38,0 3px 6px #0e1912; background:var(--avatar); color:#fff1d2; position: relative }
+.seat-art { height:56px; width:48px; align-items:start; position: relative; display:grid; place-items:center }
+.avatar { width:40px; height:40px; border-radius:50%; display:grid; place-items:center; font:italic 24px/.95 var(--serif); border:2px solid #dac79f; outline:3px solid #1e3027; box-shadow:inset 0 0 0 2px var(--avatar), inset 0 0 0 3px #ffffff38,0 3px 6px #0e1912; background:var(--avatar); color:#fff1d2; position: relative }
 .seat.north { --avatar:#775453 }
 .seat.west { --avatar:#60694a }
 .seat.east { --avatar:#45616b }
-.seat-name { font-size:14px; font-weight:600; line-height:1.55; text-shadow:0 1px 5px #14271c }
-.seat-numbers { color:#ccd4c1; font-size:11px; font-variant-numeric:tabular-nums; line-height:1.4; text-shadow:0 1px 4px #14261d }
+.seat-name { font-size:var(--text-m); font-weight:600; line-height:1.55; text-shadow:0 1px 5px #14271c }
+.seat-numbers { color:#ccd4c1; font-size:var(--text-s); font-variant-numeric:tabular-nums; line-height:1.4; text-shadow:0 1px 4px #14261d }
 .seat-numbers i { color:#aab8a3; font-style:normal }
-.your-seat { position:absolute; bottom:4px; left:50%; transform:translateX(-50%); gap:8px; height:28px; padding:0 13px; border:1px solid #6f7054; border-radius:20px; color:#ede5c9; background:#203529; font-size:12px; z-index:4 }
+.your-seat { position:absolute; bottom:4px; left:50%; transform:translateX(-50%); gap:8px; z-index:4 }
 .your-seat .dot { width:6px; height:6px; background:var(--gold) }
 
 .seat { pointer-events: none; }
 .seat-name { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The names of bots are short and stay whole even on a narrow seat. */
-.seat-name.is-bot { max-width: none; margin-inline: -20px; }
+.seat-art .tag { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); height: 16px; padding: 0 4px; }
 .seat.current .avatar, .seat[aria-current="true"] .avatar { border-color: #e6c98a; outline-color: #7a7953; }
 .your-seat { max-width: 60%; white-space: nowrap; }
 
@@ -34,7 +33,6 @@
     font: 600 10px/1 sans-serif;
     text-shadow: none;
 }
-.your-seat.current { border-color: #cbb079; }
 .name-dot.west { --player: #a2ad79; }
 .name-dot.north { --player: #bf8e87; }
 .name-dot.east { --player: #84a4af; }

@@ -7,9 +7,9 @@ import { LiveTables } from './live';
 import { logError } from './log';
 import { Rooms } from './rooms';
 
-// Only the game's own files may run in the page. The cards are drawn as data: pictures.
+// Only the game's own files may run in the page.
 const HEADERS = {
-    'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    'Content-Security-Policy': "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'no-referrer',

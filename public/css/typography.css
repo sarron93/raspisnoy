@@ -3,8 +3,8 @@ body { margin: 0; min-height: 100svh; background: radial-gradient(ellipse at 38%
 button { font: inherit; color: inherit; cursor: pointer }
 button:focus-visible { outline: 3px solid #fff4bd; outline-offset: 4px }
 h1, h2, p { margin: 0 }
-h1 { font: 400 clamp(36px,3.8vw,60px)/1.07 var(--serif); letter-spacing: -2px }
-h2 { font:400 27px/1.1 var(--serif); letter-spacing:-.7px }
+h1 { font: 400 var(--title)/1.07 var(--serif); letter-spacing: -2px }
+h2 { font:400 var(--heading)/1.1 var(--serif); letter-spacing:-.7px }
 
 input, select { font: inherit; }
 :focus-visible { outline: 3px solid #fff4bd; outline-offset: 3px; }

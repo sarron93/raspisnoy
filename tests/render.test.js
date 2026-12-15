@@ -30,7 +30,7 @@ function setup(gameType) {
 test('waiting list and player card preserve a literal name, avatar and title', () => {
     const { game, elements } = setup('poker');
     game.updatePlayersList();
-    assert.equal(elements.playersList.byClass('player-waiting')[0].textContent, '& "Лев" · Вы · Сдающий');
+    assert.equal(elements.playersList.byClass('player-waiting')[0].textContent, playerName + 'ВыСдающий');
     game.updatePlayersArea();
     const ownSeat = elements.playersArea.byClass('your-seat')[0];
     assert.equal(ownSeat.title, playerName + ' · Сдающий');
@@ -56,7 +56,7 @@ test('poker round notification pairs the literal player name with the bid result
     game.showRoundFinishedNotification({ roundNumber: 3, totalRounds: 5, playersScores: game.gameState.players }, now() + 5000);
     const [row] = document.body.byClass('player-score');
     assert.equal(row.byClass('player-name')[0].textContent, playerName);
-    assert.match(row.byClass('player-result')[0].textContent, /1\/1\s*✅/);
+    assert.match(row.byClass('player-result')[0].textContent, /1 \/ 1\s*✓/);
 });
 
 test('Kozel round summary shows both names and the updated penalties', () => {
@@ -79,7 +79,7 @@ test('Khapki round summary shows points for tricks instead of comparing an autom
     }, now() + 5000);
     const result = document.body.byClass('player-result')[0].textContent;
     assert.match(result, /\+60/);
-    assert.doesNotMatch(result, /❌/);
+    assert.doesNotMatch(result, /✕/);
 });
 
 test('a Kozel trick pause can expire after the room has closed', async () => {
@@ -94,8 +94,8 @@ test('a Kozel trick pause can expire after the room has closed', async () => {
 });
 
 for (const [gameType, title, first, second] of [
-    ['kozel', 'Партия завершена', 'Ира — 4 штрафных', playerName + ' — 12 штрафных'],
-    ['poker', 'Кампания завершена', playerName + ' — 8 очков', 'Ира — 5 очков'],
+    ['kozel', 'Партия завершена', '1.Ира4 штрафных', '2.' + playerName + '12 штрафных'],
+    ['poker', 'Кампания завершена', '1.' + playerName + '8 очков', '2.Ира5 очков'],
 ]) {
     test(`${gameType} shows one ranked leaderboard across repeated final snapshots`, () => {
         const { game, elements } = setup(gameType);

@@ -155,6 +155,16 @@ class OnlinePokerGame {
         return element;
     }
 
+    tags(...tags) {
+        const group = this.textElement('span', '', 'tags');
+        group.append(...tags.filter(Boolean));
+        return group;
+    }
+
+    playerName(player) {
+        return this.tags(player.isBot && this.textElement('span', 'БОТ', 'tag'), this.textElement('span', player.name, 'player-name'));
+    }
+
     // ✅ МЕТОД: Показ уведомления о завершении раунда
     showRoundFinishedNotification({ roundNumber, totalRounds, playersScores, modeKey, isLast }, transitionAt) {
         // ✅ Создаём уведомление
@@ -167,7 +177,7 @@ class OnlinePokerGame {
         playersScores.forEach((player, idx) => {
             const success = player.tricks === player.bid;
             const row = document.createElement('div');
-            let result = `${player.tricks}/${player.bid} ${success ? '✅' : '❌'}`;
+            let result = `${player.tricks} / ${player.bid} ${success ? '✓' : '✕'}`;
             row.className = 'player-score';
             if (modeKey === 'KHAPKI') {
                 result = `Взяток: ${player.tricks} · +${player.points}`;
@@ -175,8 +185,8 @@ class OnlinePokerGame {
                 row.classList.add(success ? 'success' : 'fail');
             }
             row.append(
-                this.textElement('span', playerLabel(this.gameState.players[idx]), 'player-name'),
-                this.textElement('span', result, 'player-result')
+                this.playerName(this.gameState.players[idx]),
+                this.textElement('span', result, 'player-result tag' + (modeKey === 'KHAPKI' ? '' : success ? ' tag-ok' : ' tag-bad'))
             );
             scores.appendChild(row);
         });
@@ -421,9 +431,10 @@ class OnlinePokerGame {
         this.gameState.players.forEach((player, idx) => {
             const div = document.createElement('div');
             div.className = 'player-waiting' + (player.isConnected ? '' : ' is-away') + (idx >= known ? ' is-new' : '');
-            div.append(this.textElement('span', playerLabel(player)));
-            if (idx === this.playerIdx) div.appendChild(this.textElement('small', ' · Вы'));
-            if (player.isDealer) div.appendChild(this.textElement('small', ' · Сдающий'));
+            const name = this.playerName(player);
+            if (idx === this.playerIdx) name.append(this.textElement('span', 'Вы', 'tag tag-accent'));
+            if (player.isDealer) name.append(this.textElement('span', 'Сдающий', 'tag'));
+            div.append(name);
             if (isHost && player.isBot) {
                 addButton(div, 'Убрать', () => this.transport.command('removeBot', { playerIdx: idx }))
                     .setAttribute('aria-label', 'Убрать бота ' + player.name);
@@ -618,7 +629,8 @@ class OnlinePokerGame {
             } else {
                 const art = this.textElement('div', '', 'seat-art');
                 art.appendChild(this.textElement('span', Array.from(player.name)[0]?.toUpperCase() || '', 'avatar'));
-                const name = this.textElement('b', playerLabel(player), 'seat-name' + (player.isBot ? ' is-bot' : ''));
+                if (player.isBot) art.appendChild(this.textElement('span', 'БОТ', 'tag'));
+                const name = this.textElement('b', player.name, 'seat-name');
                 name.title = playerLabel(player);
                 seat.append(art, name);
             }
@@ -661,7 +673,8 @@ class OnlinePokerGame {
                 row.setAttribute('data-player', own ? 'you' : String(idx));
                 const name = document.createElement('td');
                 name.title = playerLabel(player);
-                name.append(this.textElement('i', '', 'name-dot ' + this.seatPosition(idx)), own ? 'Вы' : playerLabel(player));
+                name.append(this.textElement('i', '', 'name-dot ' + this.seatPosition(idx)), own ? 'Вы' : player.name);
+                if (player.isBot) name.append(this.textElement('span', 'БОТ', 'tag'));
                 row.append(name, this.textElement('td', player.tricks));
                 if (bids) row.appendChild(this.textElement('td', player.hasBid ? player.bid : '—'));
                 if (kozel) row.appendChild(this.textElement('td', player.handLength));
@@ -1099,7 +1112,7 @@ class OnlinePokerGame {
                 ? `${player.penalties ?? 0} штрафных`
                 : `${player.score} очков`;
             const score = this.textElement('strong', scoreText);
-            div.append(`${place}. ${playerLabel(player)} — `, score);
+            div.append(this.textElement('span', place + '.'), this.playerName(player), score);
             leaderboard.appendChild(div);
         });
         this.showScreen('resultsScreen');
@@ -1187,8 +1200,8 @@ class OnlinePokerGame {
             const item = document.createElement('div');
             item.className = 'room-item' + (room.hasSpace ? '' : ' room-full');
             const details = this.textElement('div', type === 'kozel' ? 'Козёл' : 'Покер', 'room-details');
-            details.appendChild(this.textElement('span', room.playerCount + '/' + room.maxPlayers, 'room-players'));
-            if (room.testMode) details.appendChild(this.textElement('span', 'Тест', 'room-test-badge'));
+            details.appendChild(this.textElement('span', room.playerCount + '/' + room.maxPlayers, 'room-players tag' + (room.hasSpace ? ' tag-ok' : '')));
+            if (room.testMode) details.appendChild(this.textElement('span', 'Тест', 'room-test-badge tag'));
             details.appendChild(this.textElement('span', shuffleLabel(room.shuffleMode), 'room-shuffle'));
             const info = document.createElement('div');
             info.className = 'room-info';

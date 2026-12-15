@@ -1,24 +1,25 @@
-.card { position:relative; width:100%; aspect-ratio: .703; overflow:hidden; background:linear-gradient(130deg,#fff9e9,#efe5ce); color:var(--ink); border:1px solid #fbf3d9; border-radius:7px; box-shadow:0 1px 1px #684e36,0 5px 9px #0a170e55; font-family:Georgia,"Times New Roman",serif; font-weight:400; container-type:inline-size }
+.card { position:relative; width:100%; aspect-ratio: .703; overflow:hidden; background:linear-gradient(130deg,#fff9e9,#efe5ce); color:var(--ink); border:1px solid #fbf3d9; border-radius:7px; box-shadow:0 1px 1px #684e36,0 5px 9px #0a170e55; container-type:inline-size }
 .card.red { color:var(--red) }
-.card::before { content:''; position:absolute; inset:4.7%; border:1px solid #b5a37d64; border-radius:3px }
-.corner { position:absolute; z-index:2; left:7.5%; top:5.5%; display:grid; text-align:center; justify-items:center; background:#faf3e1; line-height:.83; padding:2% 1.1%; font-size:24cqw; letter-spacing:-.08em }
-.corner i { font-style:normal; font-size:16cqw; margin-top:1cqw; letter-spacing:normal }
-.corner.bottom { transform:rotate(180deg); left:auto; top:auto; right:7.5%; bottom:5.5%; background:#f2e9d4 }
-.pips { position:absolute; inset:13% 22%; }
-.pip { position:absolute; font-size:23cqw; line-height:1; transform:translate(-50%,-50%) }
-.pip.reverse { transform:translate(-50%,-50%) rotate(180deg) }
-.art { position:absolute; inset:10% 12%; width:76%; height:80%; object-fit:fill }
-.ace-suit { position:absolute; inset:0; display:grid; place-content:center; font:68cqw/1 Georgia,serif; }
-.ace-suit::after,.ace-suit::before { content:'✦'; position:absolute; left:50%; top:21%; transform:translateX(-50%); font-size:9cqw; color:#ab8954 }
-.ace-suit::after { top:auto; bottom:21% }
-.hand-section { margin-top:16px; padding-top:18px; border-top:1px solid var(--line) }
+.index { position:absolute; left:5cqw; top:5cqw; width:43cqw; padding-top:4cqw; display:grid; justify-items:center; font:600 47cqw/.8 "Avenir Next","Segoe UI",Arial,sans-serif; letter-spacing:-.04em }
+.index b { font-weight:inherit }
+.index.ten { font-size:43cqw; line-height:.875; letter-spacing:-.13em }
+.index.ten b { transform:translateX(-.06em) }
+.card svg { display:block; fill:currentColor }
+.small-suit, .cap { width:33cqw; height:33cqw; margin-top:5cqw }
+.cap { width:43cqw }
+.big-suit { position:absolute; right:7cqw; bottom:7cqw; width:57cqw; height:57cqw }
+.hand-section { margin-top:16px; padding-top:16px; border-top:1px solid var(--line) }
 .hand-head { display:flex; align-items:center; justify-content:space-between; gap:12px }
-.hand-heading { display:flex; align-items:baseline; gap:11px }
-.card-count { color:var(--muted); font-size:12px }
-.hand-status { gap:8px; font-size:13px; color:#e7ca8f }
-.hand-status .dot { width:7px; height:7px; background:var(--gold); box-shadow:0 0 0 3px #d4b77a1c }
-.hand-body { display:flex; align-items:center; justify-content:space-between; gap:22px; padding:0 0 0 14px }
-.hand { --card-w:clamp(78px,7vw,107px); height:calc(var(--card-w) * 1.5 + 44px); display:flex; align-items:flex-start; padding-top:27px; padding-left:4px; min-width:0 }
+.hand-heading { display:flex; align-items:baseline; gap:12px }
+.card-count { color:var(--muted); font-size:var(--text-s) }
+.hand-status .dot { display:none }
+.game:has(.your-seat.current) .hand-status .dot { display:block; background:var(--gold) }
+/* Equal side columns keep the hand in the middle under the table. A long hand takes the space on the left. */
+.hand-body { --move: 200px; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,auto) minmax(var(--move),1fr); align-items:end; gap:16px }
+.hand-body:has(.bid-option:nth-child(5)) { --move: 236px; }
+.hand-body:has(.bid-option:nth-child(9)) { --move: 284px; }
+.hand { grid-column:2 }
+.hand { --card-w:var(--card); height:calc(var(--card) * 1.423 + 40px); display:flex; align-items:flex-start; padding:24px 16px 16px; min-width:0 }
 .in-hand { --lift:0px; --twist:0deg; position:relative; flex:none; width:var(--card-w); margin-left:calc(var(--card-w) * -.30); padding:0; background:none; border:none; transform-origin:50% 95%; transform:translateY(calc(var(--offset) + var(--lift))) rotate(var(--twist)); }
 .in-hand:first-child { margin-left:0 }
 .in-hand:disabled { cursor:default; opacity:1 }
@@ -62,17 +63,21 @@
     grid-template-columns: repeat(calc(var(--columns) - 1), minmax(0, calc(var(--card-w) * .68))) var(--card-w);
     justify-content: center;
     height: auto;
-    padding: 24px 4px 14px;
+    padding: 24px 4px 16px;
 }
 .hand-long .in-hand {
     --offset: 0px;
     --twist: 0deg;
     margin-left: 0;
 }
-.hand-long .corner i { font-size: 19cqw; }
-.hand-full { --card-w: clamp(68px, 6vw, 102px); }
-.hand-hidden-message { margin: auto; color: var(--muted); font: italic 17px/1.5 var(--serif); text-align: center; }
-.hand:empty { height: 75px; }
+/* Here a long hand is in one row, so a thinner edge of each card stays visible. */
+@media (min-width: 641px) and (min-height: 501px) {
+    .hand-full .index { left: 2cqw; width: 34cqw; font-size: 40cqw; }
+    .hand-full .index.ten { font-size: 33cqw; line-height: .97; }
+    .hand-full .small-suit, .hand-full .cap { width: 29cqw; height: 29cqw; }
+    .hand-full .cap { width: 34cqw; }
+}
+.hand-hidden-message { margin: auto; color: var(--muted); font: italic var(--text-l)/1.5 var(--serif); text-align: center; }
 .in-hand { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 /* A finger on a playable card drags it instead of scrolling the page. */
 .in-hand[data-legal="true"] { touch-action: none; }
