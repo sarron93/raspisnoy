@@ -3,8 +3,8 @@
 .felt::before { content: ''; position: absolute; inset: 0; background-image: var(--grain); opacity: .20; mix-blend-mode: soft-light }
 .felt::after { content:''; position:absolute; inset: 18px; border: 1px dashed #c3bd8732; border-radius: inherit }
 .rose { position: absolute; top:53%; left:50%; transform:translate(-50%,-50%); width:136px; aspect-ratio:1; color:#d5c28f22; border:3px double; border-radius:50%; display:grid; place-items:center; font: 95px/1 Georgia, serif }
-.rose::before,.rose::after { content:''; position:absolute; inset:12%; border:1px solid; transform:rotate(45deg) }
-.rose::after { transform:none }
+.rose::before,.rose::after { content:''; position:absolute; inset:12%; border:1px solid }
+.rose::before { transform:rotate(45deg) }
 .trick { position:absolute; inset:0; pointer-events:none; z-index:2 }
 .played { --w: min(var(--card), 28cqh); width:var(--w); position:absolute; left:50%; top:53%; transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy))) rotate(var(--angle)) }
 .played.w { --dx:calc(var(--w) * -.84); --dy:12px; --angle:-15deg }
@@ -18,8 +18,8 @@
 }
 .played.e { --dx:calc(var(--w) * .85); --dy:13px; --angle:15deg }
 .played.s { --dx:0px; --dy:42px; --angle:-3deg }
-.scores, .trump-panel { background:linear-gradient(122deg,#1d2a22,#16221c); border:1px solid var(--line); border-radius:10px }
-.scores { padding:24px 24px 16px }
+.scores, .trump-panel { border:1px solid var(--line); border-radius:10px }
+.scores { padding:24px 24px 16px; background:linear-gradient(122deg,#1d2a22,#16221c) }
 .scores h2 { margin-bottom:24px }
 :where(.score-data) table { border-collapse:collapse; width:100%; font-size:var(--text-m); font-variant-numeric:tabular-nums }
 :where(.score-data) th { font-size:var(--text-s); text-transform:uppercase; letter-spacing:.03em; font-weight:550; color:#aab7a8; height:var(--control-s) }
@@ -36,7 +36,7 @@
 .trump-panel::before { content:''; position:absolute; z-index:-1; inset:0; background-image:var(--grain); opacity:.12; mix-blend-mode:soft-light }
 .trump-panel h2 { font-size:var(--heading) }
 .trump-suit { margin-top:24px; display:inline-flex; gap:8px; align-items:center; font-size:var(--text-l); color:#e6d9bb }
-.trump-suit span, .mobile-trump b { color:#ef9c90; font:var(--text-l) Georgia,serif }
+.trump-suit span, .mobile-trump b { font:var(--text-l) Georgia,serif }
 .deck-art { position:absolute; z-index:-1; width:72px; right:20px; bottom:-16px; transform:rotate(12deg) }
 .back { position:absolute; width:100%; aspect-ratio:.703; border-radius:6px; border:3px solid #d9c9a9; box-shadow:0 2px 6px #08120980; background-color:#774540; background-image:repeating-linear-gradient(45deg,transparent 0 5px,#dfb98b66 5px 6px),repeating-linear-gradient(-45deg,transparent 0 5px,#dfb98b66 5px 6px); transform:translate(-40%,-6%) rotate(-24deg); }
 .back::before { content:''; position:absolute; inset:5px; border:2px double #ddbf95 }
@@ -78,8 +78,8 @@ dialog::backdrop { background:#09130fbf }
     gap: 8px 24px;
 }
 .kozel-pile { min-width: 0; max-width: 46%; }
-.kozel-pile-label, .kozel-trick-winner { text-align: center; color: #e7e8d5; font-size: var(--text-s); line-height: 1.4; }
-.kozel-pile-label { margin-bottom: 4px; }
+.kozel-pile-label, .kozel-trick-winner { text-align: center; font-size: var(--text-s); line-height: 1.4; }
+.kozel-pile-label { margin-bottom: 4px; color: #e7e8d5; }
 .kozel-pile-cards { display: flex; padding: 4px 4px 8px; overflow-x: auto; scrollbar-width: thin; pointer-events: auto; }
 .kozel-played { flex: 0 0 var(--pile-w); }
 .kozel-played + .kozel-played { margin-left: calc(var(--pile-w) * -.48); }

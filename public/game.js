@@ -24,7 +24,7 @@ const SUITS_SORT_VALUE = {
   '♣': 0,
 };
 
-// Старшинство для "Козла": 6 < 7 < 8 < 9 < В(=J) < Д(=Q) < К < 10 < Т(=A)
+// In Kozel the ten is stronger than the king.
 const KOZEL_RANK_ORDER = { '6': 0, '7': 1, '8': 2, '9': 3, 'J': 4, 'Q': 5, 'K': 6, '10': 7, 'A': 8 };
 
 // How long the menu shows why the player has come back to it.
@@ -46,9 +46,10 @@ class OnlinePokerGame {
         this.gameState = null;
         this.myHand = [];
 
-        // 🐐 Козел: выбор нескольких карт за один ход (клиентская логика)
+        // Several cards can go in one move of Kozel.
         this.kozelSelectedIdxs = [];
-        this.kozelSuitLock = null; // только для атаки: масть для не-джокеров
+        // All the attacking cards except the joker must be of this suit.
+        this.kozelSuitLock = null;
         this.handSelectionKey = null;
         this.selectedPokerCardId = null;
 
@@ -186,9 +187,7 @@ class OnlinePokerGame {
         return this.tags(player.isBot && this.textElement('span', 'БОТ', 'tag'), this.textElement('span', player.name, 'player-name'));
     }
 
-    // ✅ МЕТОД: Показ уведомления о завершении раунда
     showRoundFinishedNotification({ roundNumber, totalRounds, playersScores, modeKey, isLast }, transitionAt) {
-        // ✅ Создаём уведомление
         const notification = document.createElement('div');
         notification.className = 'round-finished-notification';
         notification.id = 'roundFinishedNotification';
@@ -483,7 +482,6 @@ class OnlinePokerGame {
             list.appendChild(row);
         }
 
-        // ✅ Настройки комнаты: режим
         this.updateRoomSettings();
 
         const startBtn = document.getElementById('startBtn');
@@ -510,7 +508,6 @@ class OnlinePokerGame {
             ? this.gameState.selectedModeKeys
             : [];
 
-        // ✅ Рендерим чекбоксы (и поддерживаем idempotent updates)
         const nextKeys = availableModes.map(m => m.key);
         const currentKeys = [...container.querySelectorAll('input[type="checkbox"][data-mode-key]')].map(i => i.dataset.modeKey);
         const keysChanged =
@@ -546,7 +543,7 @@ class OnlinePokerGame {
 
             container.appendChild(list);
         } else {
-            // ✅ Обновляем checked/disabled без пересоздания DOM
+            // The same boxes are updated, so the keyboard focus stays in place.
             const inputs = [...container.querySelectorAll('input[type="checkbox"][data-mode-key]')];
             inputs.forEach((cb) => {
                 cb.disabled = !isHost;
@@ -566,7 +563,7 @@ class OnlinePokerGame {
                 const inputs = [...container.querySelectorAll('input[type="checkbox"][data-mode-key]')];
                 const modeKeys = inputs.filter(i => i.checked).map(i => i.dataset.modeKey);
 
-                // ✅ Нельзя оставить пусто
+                // At least one mode must stay.
                 if (modeKeys.length === 0) {
                     inputs.forEach(cb => { cb.checked = this.gameState.selectedModeKeys.includes(cb.dataset.modeKey); });
                     return;
@@ -975,20 +972,18 @@ class OnlinePokerGame {
         if (this.gameState.gameType === 'kozel') {
             const currentPlayerIdx = this.getCurrentPlayerIdx();
             const isMyTurn = currentPlayerIdx === this.playerIdx;
-            // Считаем только живые карты (не из lastTrick)
             const activeCards = (this.gameState.cardsOnTable || []).filter(e => !e.trickComplete);
             const attackCount = activeCards.length;
             const trickJustComplete = attackCount === 0 && (this.gameState.cardsOnTable || []).some(e => e.trickComplete);
             const phase = attackCount === 0 ? 'attack' : 'defense';
             this.syncHandSelection();
 
-            // Пауза 2 секунды после завершения взятки перед следующим ходом
+            // The finished trick stays in view for 2 seconds before the next move.
             if (trickJustComplete) {
-                // Уникальный ключ взятки — чтобы не перезапускать таймер при повторных рендерах
                 const trickKey = this.kozelCompletedTrickKey();
 
                 if (this._kozelPausedTrickKey !== trickKey) {
-                    // Новая завершённая взятка — запускаем таймер один раз
+                    // The table is drawn several times during this time, but the timer starts once.
                     this._kozelPausedTrickKey = trickKey;
                     this._kozelPauseExpired = false;
                     setTimeout(() => {
@@ -1007,7 +1002,6 @@ class OnlinePokerGame {
                     area.appendChild(msg);
                     return;
                 }
-                // Пауза истекла — показываем обычный UI атаки
             } else {
                 this._kozelPausedTrickKey = null;
                 this._kozelPauseExpired = false;
@@ -1153,7 +1147,6 @@ class OnlinePokerGame {
         this.showScreen('resultsScreen');
     }
 
-    // ✅ МЕТОД: Показать модальное окно выбора силы джокера
     showJokerChoiceModal(card, trickNumber, isFirstCard = false) {
         const modal = document.createElement('dialog');
         modal.className = 'joker-choice-modal';
@@ -1217,7 +1210,6 @@ class OnlinePokerGame {
         this.transport.command('joker', { choice, suit });
     }
 
-    // ✅ МЕТОД: Обновление списка доступных комнат
     updateRoomsList(rooms) {
         this.availableRooms = rooms || [];
         const container = document.getElementById('roomsList');
@@ -1235,8 +1227,8 @@ class OnlinePokerGame {
             const item = document.createElement('div');
             item.className = 'room-item' + (room.hasSpace ? '' : ' room-full');
             const details = this.textElement('div', type === 'kozel' ? 'Козёл' : 'Покер', 'room-details');
-            details.appendChild(this.textElement('span', room.playerCount + '/' + room.maxPlayers, 'room-players tag' + (room.hasSpace ? ' tag-ok' : '')));
-            if (room.testMode) details.appendChild(this.textElement('span', 'Тест', 'room-test-badge tag'));
+            details.appendChild(this.textElement('span', room.playerCount + '/' + room.maxPlayers, 'tag' + (room.hasSpace ? ' tag-ok' : '')));
+            if (room.testMode) details.appendChild(this.textElement('span', 'Тест', 'tag'));
             details.appendChild(this.textElement('span', shuffleLabel(room.shuffleMode), 'room-shuffle'));
             const info = document.createElement('div');
             info.className = 'room-info';

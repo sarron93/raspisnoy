@@ -137,10 +137,8 @@ input[type=checkbox] { accent-color: var(--gold); }
 .joker-suit-btn { min-width: var(--control); font: var(--heading)/1.1 var(--serif); }
 .joker-suit-btn:is([data-suit="♥"], [data-suit="♦"]) { color: #ef9c90; }
 .joker-choice-modal .selected, .joker-btn:hover { border-color: #d8b67b; background: #394637; }
-.joker-info, .countdown, .cardtype-desc, .joker-desc { color: var(--muted); font-size: var(--text-s); line-height: 1.45; }
-.joker-info, .countdown { margin-top: 12px; }
-.joker-title + .joker-info { margin-top: 8px; }
-.joker-icon, .cardtype-icon { font-size: var(--text-l); }
+.countdown, .joker-desc { color: var(--muted); font-size: var(--text-s); line-height: 1.45; }
+.countdown { margin-top: 12px; }
 .scores-container { margin-top: 16px; }
 .player-score { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid var(--line); padding: 8px 0; text-align: left; }
 .player-score .player-name { overflow-wrap: anywhere; }

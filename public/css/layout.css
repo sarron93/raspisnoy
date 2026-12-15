@@ -29,7 +29,6 @@
 .screen { display: none; min-height: 100svh; }
 .screen.active { display: block; }
 [hidden], .hidden { display: none !important; }
-.round { white-space: nowrap; }
 .round:empty, .table-state > :empty { display: none; }
 /* The table takes all the height that the hand does not need, so the page never scrolls during a game. */
 .game { display: flex; flex-direction: column; height: calc(100svh - 121px); }

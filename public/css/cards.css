@@ -5,7 +5,8 @@
 .index.ten { font-size:43cqw; line-height:.875; letter-spacing:-.13em }
 .index.ten b { transform:translateX(-.06em) }
 .card svg { display:block; fill:currentColor }
-.small-suit, .cap { width:33cqw; height:33cqw; margin-top:5cqw }
+.small-suit, .cap { height:33cqw; margin-top:5cqw }
+.small-suit { width:33cqw }
 .cap { width:43cqw }
 .big-suit { position:absolute; right:7cqw; bottom:7cqw; width:57cqw; height:57cqw }
 .hand-section { margin-top:16px; padding-top:16px; border-top:1px solid var(--line) }
@@ -74,7 +75,8 @@
 @media (min-width: 641px) and (min-height: 501px) {
     .hand-full .index { left: 2cqw; width: 34cqw; font-size: 40cqw; }
     .hand-full .index.ten { font-size: 33cqw; line-height: .97; }
-    .hand-full .small-suit, .hand-full .cap { width: 29cqw; height: 29cqw; }
+    .hand-full .small-suit, .hand-full .cap { height: 29cqw; }
+    .hand-full .small-suit { width: 29cqw; }
     .hand-full .cap { width: 34cqw; }
 }
 .hand-hidden-message { margin: auto; color: var(--muted); font: italic var(--text-l)/1.5 var(--serif); text-align: center; }

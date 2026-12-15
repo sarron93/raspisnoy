@@ -12,13 +12,13 @@
       <div id="roomConnectionNotice" class="room-connection-notice status warning" role="status" hidden></div>
 
       <main id="menuScreen" class="screen active">
-        <div class="foyer menu-wrapper">
+        <div class="foyer">
           <div class="foyer-head">
             <span class="brand-mark" aria-hidden="true">♠</span>
             <h1>Расписной покер</h1>
             <p class="subtitle">Кампания в пяти режимах и Козёл один на один</p>
           </div>
-          <div class="server-stats" id="serverStats">
+          <div class="server-stats">
             <span><i class="dot" aria-hidden="true"></i> <b id="statPlayers">0</b> игроков онлайн</span>
             <span><b id="statRooms">0</b> активных комнат</span>
           </div>
@@ -59,9 +59,9 @@
                 <button type="button" id="joinRoomBtn" class="btn btn-secondary">Войти</button>
               </div>
             </section>
-            <section class="lobby-panel rooms-list-container" id="roomsListContainer" aria-labelledby="roomsTitle">
+            <section class="lobby-panel" aria-labelledby="roomsTitle">
               <h2 id="roomsTitle">Доступные комнаты</h2>
-              <div class="rooms-list" id="roomsList"><div class="rooms-loading">Загружаем комнаты…</div></div>
+              <div id="roomsList"><div class="rooms-loading">Загружаем комнаты…</div></div>
             </section>
           </div>
           <div id="connectionStatus" class="status" role="status"></div>
@@ -77,19 +77,19 @@
       </dialog>
 
       <main id="waitingScreen" class="screen">
-        <div class="foyer waiting-wrapper">
+        <div class="foyer">
           <div class="foyer-head">
             <span class="brand-mark" aria-hidden="true">♠</span>
             <h1>Комната <span id="displayRoomId"></span></h1>
             <p id="roomShuffle" class="subtitle"></p>
           </div>
           <div class="lobby-grid">
-            <section class="lobby-panel" id="roomSettings" aria-labelledby="settingsTitle">
+            <section class="lobby-panel" aria-labelledby="settingsTitle">
               <h2 id="settingsTitle">Режимы игры</h2>
-              <div id="modeCheckboxes" class="mode-checkboxes">Загрузка…</div>
+              <div id="modeCheckboxes">Загрузка…</div>
               <p id="modeHelp" class="mode-help"></p>
             </section>
-            <section class="lobby-panel players-list" id="playersList" aria-label="Игроки"></section>
+            <section class="lobby-panel" id="playersList" aria-label="Игроки"></section>
           </div>
           <div class="waiting-actions">
             <button type="button" id="startBtn" class="btn btn-primary hidden">Начать игру</button>

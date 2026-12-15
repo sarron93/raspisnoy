@@ -18,7 +18,7 @@
 .seat-name { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .seat-art .tag { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); height: 16px; padding: 0 4px; }
 .seat.current .avatar, .seat[aria-current="true"] .avatar { border-color: #e6c98a; outline-color: #7a7953; }
-.your-seat { max-width: 60%; white-space: nowrap; }
+.your-seat { max-width: 60%; }
 
 .dealer-mark {
     display: inline-grid;
