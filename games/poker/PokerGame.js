@@ -17,6 +17,9 @@ class OnlineGame {
         this.gameType = 'poker';
         this.maxPlayers = maxPlayers;
         this.shuffleMode = shuffleMode;
+        this.turnLimit = null;
+        // A player has stopped the game. An absent player stops it without this mark.
+        this.onPause = false;
         this.playedCards = [];
         this.players = [];
         this.gameState = 'waiting';
@@ -43,13 +46,12 @@ class OnlineGame {
         this.leadSuit = null;
         this.pendingJoker = null;
         this.jokerCondition = null;
-        this.jokerPlayerIdx = null;
     }
 
     addPlayer(playerId, name) {
         if (this.gameState !== 'waiting') return { success: false, error: 'Игра уже началась' };
         if (this.players.length >= this.maxPlayers) return { success: false, error: 'Комната заполнена' };
-        this.players.push({ playerId, name, hand: [], score: 0, bid: -1, tricks: 0, hasBid: false });
+        this.players.push({ playerId, name, hand: [], score: 0, bid: -1, tricks: 0, hasBid: false, bot: false });
         return { success: true, playerIdx: this.players.length - 1 };
     }
 
@@ -72,7 +74,6 @@ class OnlineGame {
     getMaxRounds() {
         const playerCount = this.players.length;
         if (this.getCurrentMode() !== GameMode.CLASSIC) return playerCount;
-        if (playerCount < 2) return 13;
         if (playerCount === 2) return 11;
         const maxCards = Math.floor(TOTAL_CARDS / playerCount);
         return 2 * (maxCards - 1) + playerCount;
@@ -82,7 +83,6 @@ class OnlineGame {
         const playerCount = this.players.length;
         const maxCards = Math.floor(TOTAL_CARDS / playerCount);
         if (this.getCurrentMode() !== GameMode.CLASSIC) return maxCards;
-        if (playerCount < 2) return 1;
         if (playerCount === 2) return Math.min(roundNumber + 1, 11 - roundNumber);
         // Classic grows to a full deal, stays there for one deal per player, then descends.
         return Math.min(roundNumber + 1, maxCards, this.getMaxRounds() - roundNumber);
@@ -128,6 +128,37 @@ class OnlineGame {
         return this.getGameState();
     }
 
+    // The round is dealt again for the remaining players. Scores stay.
+    removePlayer(playerIdx) {
+        if (!['bidding', 'playing'].includes(this.gameState)) return { success: false, error: 'Игра не активна' };
+        if (this.players.length < 3) return { success: false, error: 'Нужно минимум 2 игрока' };
+        // A round that has been played to the end still counts.
+        if (this.trickCompleted && this.currentTrick === this.cardsPerRound && this.endRound().finished) {
+            return { success: true };
+        }
+        for (const player of this.players) this.playedCards.push(...player.hand);
+        if (this.pendingJoker) this.playedCards.push(this.pendingJoker.card);
+
+        const falling = this.getCurrentMode() === GameMode.CLASSIC && this.getCardsPerRound(this.modeRoundCount + 1) < this.cardsPerRound;
+        this.players.splice(playerIdx, 1);
+        if (playerIdx < this.dealerIdx) this.dealerIdx--;
+        this.dealerIdx %= this.players.length;
+        this.actualRounds = this.getMaxRounds();
+        this.modeRoundCount = this.matchingRound(falling);
+        this.startRound();
+        return { success: true };
+    }
+
+    // A smaller table has another number of rounds. Classic continues from the same
+    // number of cards where it can, and never grows again once it has started to fall.
+    matchingRound(falling) {
+        const last = this.actualRounds - 1;
+        if (this.getCurrentMode() !== GameMode.CLASSIC) return Math.min(this.modeRoundCount, last);
+        let peak = 0;
+        while (this.getCardsPerRound(peak + 1) > this.getCardsPerRound(peak)) peak++;
+        return falling ? Math.max(peak, this.actualRounds - this.cardsPerRound) : Math.min(this.modeRoundCount, peak);
+    }
+
     autoAssignBids() {
         for (const player of this.players) {
             player.bid = 0;
@@ -146,6 +177,13 @@ class OnlineGame {
         player.hand[swapIndex] = joker;
     }
 
+    // The dealer bids last. All bids together must not equal the number of cards.
+    getForbiddenBid(playerIdx) {
+        if (this.gameState !== 'bidding' || playerIdx !== this.dealerIdx) return null;
+        const left = this.cardsPerRound - this.players.reduce((sum, p) => sum + (p.hasBid ? p.bid : 0), 0);
+        return left >= 0 ? left : null;
+    }
+
     makeBid(playerIdx, bid) {
         if (this.gameState !== 'bidding') return { success: false, error: 'Торговля не активна' };
         if (playerIdx !== this.getCurrentPlayerIdx()) return { success: false, error: 'Сейчас не ваша заявка' };
@@ -154,11 +192,8 @@ class OnlineGame {
         }
         const player = this.players[playerIdx];
         if (player.hasBid) return { success: false, error: 'Заявка уже сделана' };
-        if (playerIdx === this.dealerIdx) {
-            const totalBid = this.players.reduce((sum, p) => sum + (p.hasBid ? p.bid : 0), 0);
-            if (totalBid + bid === this.cardsPerRound) {
-                return { success: false, error: 'Сумма не должна равняться количеству карт' };
-            }
+        if (bid === this.getForbiddenBid(playerIdx)) {
+            return { success: false, error: 'Сумма не должна равняться количеству карт' };
         }
         player.bid = bid;
         player.hasBid = true;
@@ -179,8 +214,7 @@ class OnlineGame {
         if (!this.cardsPlayedThisTrick.length) return indices;
         const sameSuit = indices.filter(i => !hand[i].isSixSpades && hand[i].suit === this.leadSuit);
         const jokers = indices.filter(i => hand[i].isSixSpades);
-        if (this.jokerCondition && this.jokerPlayerIdx !== this.players.indexOf(player)) {
-            if (!sameSuit.length) return indices;
+        if (this.jokerCondition && sameSuit.length) {
             const high = this.jokerCondition.cardType === 'high';
             const requested = sameSuit.reduce((best, i) => {
                 const better = high ? hand[i].value > hand[best].value : hand[i].value < hand[best].value;
@@ -216,23 +250,37 @@ class OnlineGame {
         return this.placeCard(playerIdx, card);
     }
 
-    chooseJoker(playerIdx, choice, suit, cardType) {
+    chooseJoker(playerIdx, choice, suit) {
         const pending = this.pendingJoker;
         if (this.gameState !== 'playing' || this.trickCompleted || !pending || pending.playerIdx !== playerIdx) {
             return { success: false, error: 'Сейчас нельзя выбрать джокера' };
         }
         if (!JOKER_POWERS.includes(choice)) return { success: false, error: 'Недопустимая сила джокера' };
         if (pending.isFirstCard) {
-            if (!SUITS.includes(suit) || !JOKER_POWERS.includes(cardType)) {
-                return { success: false, error: 'Выберите масть и тип карт для джокера' };
-            }
-            this.jokerCondition = { suit, cardType };
-            this.jokerPlayerIdx = playerIdx;
+            if (!SUITS.includes(suit)) return { success: false, error: 'Выберите масть для джокера' };
+            // The joker's power is also the order: high asks for the highest cards, low for the lowest.
+            this.jokerCondition = { suit, cardType: choice };
             this.leadSuit = suit;
         }
         pending.card.jokerPower = choice;
         this.pendingJoker = null;
         return this.placeCard(playerIdx, pending.card);
+    }
+
+    // Made for a bot and when the time is up: the smallest bid or the lowest allowed card.
+    autoMove() {
+        const playerIdx = this.getCurrentPlayerIdx();
+        if (this.pendingJoker) return this.chooseJoker(playerIdx, 'low', '♠');
+        if (this.gameState === 'bidding') {
+            const result = this.makeBid(playerIdx, 0);
+            return result.success ? result : this.makeBid(playerIdx, 1);
+        }
+        const player = this.players[playerIdx];
+        // The joker goes last. Of two equal cards a trump is the stronger one.
+        const strength = ({ isSixSpades, value, suit }) => isSixSpades ? 100 : value + (suit === this.trumpSuit ? 0.5 : 0);
+        const lowest = this.getValidCards(player).reduce((best, i) =>
+            strength(player.hand[i]) < strength(player.hand[best]) ? i : best);
+        return this.playCard(playerIdx, lowest);
     }
 
     placeCard(playerIdx, card) {
@@ -245,33 +293,13 @@ class OnlineGame {
         const plays = this.cardsPlayedThisTrick;
         const highJoker = plays.find(({ card }) => card.isSixSpades && card.jokerPower !== 'low');
         if (highJoker) return highJoker.playerIdx;
+        // A low joker is weaker than any card. Spades are beaten only by spades.
         const ordinary = plays.filter(({ card }) => !card.isSixSpades);
-        if (!ordinary.length) return this.trickLeaderIdx;
-
-        let contenders;
-        let lowestWins = false;
-        if (this.jokerCondition && this.jokerPlayerIdx !== null) {
-            const { suit, cardType } = this.jokerCondition;
-            lowestWins = cardType === 'low';
-            contenders = ordinary.filter(({ card }) =>
-                card.suit === suit && (lowestWins ? card.value < 10 : card.value >= 10)
-            );
-            if (!contenders.length) {
-                // Only the declared suit or a trump can beat the opening low joker.
-                const eligible = ordinary.find(({ card }) => card.suit === suit || card.suit === this.trumpSuit);
-                return eligible?.playerIdx ?? this.jokerPlayerIdx;
-            }
-        } else {
-            const hasTrump = this.leadSuit !== '♠' && ordinary.some(({ card }) => card.suit === this.trumpSuit);
-            const winningSuit = hasTrump ? this.trumpSuit : this.leadSuit;
-            contenders = ordinary.filter(({ card }) => card.suit === winningSuit);
-            if (!contenders.length) return ordinary[0].playerIdx;
-        }
-        const winner = contenders.reduce((best, play) => {
-            const better = lowestWins ? play.card.value < best.card.value : play.card.value > best.card.value;
-            return better ? play : best;
-        });
-        return winner.playerIdx;
+        const hasTrump = this.leadSuit !== '♠' && ordinary.some(({ card }) => card.suit === this.trumpSuit);
+        const winningSuit = hasTrump ? this.trumpSuit : this.leadSuit;
+        const contenders = ordinary.filter(({ card }) => card.suit === winningSuit);
+        if (!contenders.length) return this.trickLeaderIdx;
+        return contenders.reduce((best, play) => play.card.value > best.card.value ? play : best).playerIdx;
     }
 
     completeTrick() {
@@ -350,6 +378,7 @@ class OnlineGame {
             trickLeader: this.trickLeaderIdx,
             cardsPerRound: this.cardsPerRound,
             trumpSuit: this.trumpSuit,
+            modeKey: this.selectedModeKeys[this.currentModeIdx],
             mode: this.getCurrentMode().name,
             roundNumber: this.gameState === 'finished' ? this.actualRounds : this.modeRoundCount + 1,
             maxRounds: this.actualRounds,
@@ -360,7 +389,6 @@ class OnlineGame {
             currentTrick: this.currentTrick,
             testMode: this.testMode,
             jokerCondition: this.jokerCondition,
-            jokerPlayerIdx: this.jokerPlayerIdx,
             trickCompleted: this.trickCompleted,
             waitingForJokerChoice: Boolean(this.pendingJoker),
         };
@@ -370,6 +398,9 @@ class OnlineGame {
         const state = this.getGameState();
         const hidden = this.getCurrentMode() === GameMode.BLIND && !this.players[playerIdx]?.hasBid;
         state.hand = hidden ? [] : this.getPlayerHand(playerIdx);
+        // Positions in the hand above, in the order the server keeps it.
+        state.validCards = this.gameState === 'playing' ? this.getValidCards(this.players[playerIdx]) : [];
+        state.forbiddenBid = this.getForbiddenBid(playerIdx);
         return state;
     }
 

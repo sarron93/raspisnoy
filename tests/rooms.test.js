@@ -21,7 +21,23 @@ test('the lobby host can leave and the remaining player acquires host controls',
     assert.equal(match.view('third').playerIdx, 1);
     match.command('friend', 'start', {}, 0);
     assert.equal(match.view('third').gameState, 'bidding');
-    assert.throws(() => match.command('third', 'leave', {}, 0), /начал/);
+});
+
+test('a player can stop a started game, and a bot plays on for the one who leaves it', () => {
+    const match = setup();
+    match.command('host', 'start', {}, 0);
+    match.command('friend', 'pause', {}, 0);
+    assert.deepEqual([match.view('host').gamePaused, match.view('host').absence, match.transitionAt], [true, null, null]);
+    assert.throws(() => match.command('friend', 'bid', { bid: 0 }, 0), /на паузе/);
+    match.command('host', 'unpause', {}, 0);
+    match.command('friend', 'bid', { bid: 1 }, 0);
+
+    const { hand } = match.view('friend');
+    match.command('friend', 'leave', {}, 0);
+    assert.throws(() => match.view('friend'), /место/i);
+    const { name, bid, isBot } = match.view('host').players[1];
+    assert.deepEqual([name, bid, isBot], ['Оля', 1, true]);
+    assert.equal(match.game.players[1].hand.length, hand.length);
 });
 
 test('each seat gets only its own cards including during blind bidding', () => {
@@ -47,7 +63,7 @@ test('a pending joker is private and a stored deadline advances the round exactl
     match.command('friend', 'play', { cardIdx: 0 }, 0);
     assert.equal(match.view('friend').pendingJoker.isFirstCard, true);
     assert.equal(match.view('host').pendingJoker, undefined);
-    match.command('friend', 'joker', { choice: 'low', suit: '♦', cardType: 'high' }, 0);
+    match.command('friend', 'joker', { choice: 'low', suit: '♦' }, 0);
     match.command('host', 'play', { cardIdx: 0 }, 1000);
     const state = match.view('host');
     assert.equal(state.transitionAt, 6000);
@@ -80,6 +96,9 @@ test('Kozel preserves seats, penalties and scores across the round break', () =>
         if (round === 1) {
             assert.equal(state.gameState, 'roundEnd');
             match.command('friend', 'continue', {}, 0);
+            assert.equal(match.view('friend').isReady, true);
+            assert.equal(match.view('host').gameState, 'roundEnd');
+            match.command('host', 'continue', {}, 0);
         } else {
             assert.equal(state.gameState, 'finished');
         }

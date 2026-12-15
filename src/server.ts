@@ -1,99 +1,60 @@
-import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import path from 'node:path';
-import express, { Request, Response, NextFunction } from 'express';
+import express, { NextFunction, Request, Response } from 'express';
 import { PrismaClient } from '@prisma/client';
-import { invalidSession, RequestError } from './match';
-import { Command, Rooms } from './rooms';
+import { Limits } from './limits';
+import { LiveTables } from './live';
+import { logError } from './log';
+import { Rooms } from './rooms';
 
-function sessionHash(request: Request) {
-    const match = /^Bearer ([0-9a-f]{64})$/.exec(request.get('authorization') ?? '');
-    if (!match) throw invalidSession();
-    return createHash('sha256').update(match[1]).digest('hex');
-}
+// Only the game's own files may run in the page.
+const HEADERS = {
+    'Content-Security-Policy': "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer',
+};
 
-function roomCode(request: Request) {
-    const id = request.params.id;
-    if (!/^[0-9A-F]{6}$/.test(id)) throw new RequestError(404, 'missing_room', 'Комната не найдена');
-    return id;
-}
-
-function readCommand(request: Request): Command {
-    const { version, actionId, ...data } = request.body;
-    if (!Number.isSafeInteger(version) || version < 1 || typeof actionId !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(actionId)) {
-        throw new RequestError(400, 'invalid_command', 'Укажите версию партии и идентификатор команды');
-    }
-    return { kind: request.params.kind, version, actionId, data };
-}
-
-function endpoint(handler: (req: Request) => Promise<unknown>) {
-    return async (req: Request, res: Response, next: NextFunction) => {
-        try {
-            const result = await handler(req);
-            if (result === null) res.status(204).end();
-            else res.json(result);
-        } catch (error) {
-            next(error);
-        }
-    };
-}
-
-export function createGameServer(db: PrismaClient, clock = Date.now) {
+// `proxies` is the number of our own proxies in front of the game. Each one adds an address to X-Forwarded-For.
+export function createGameServer(db: PrismaClient, clock = Date.now, proxies = 0) {
     const app = express();
     const rooms = new Rooms(db, clock);
     app.disable('x-powered-by');
-    app.use('/api', (_req, res, next) => {
-        res.set('Cache-Control', 'private, no-store');
+    app.use((_req: Request, res: Response, next: NextFunction) => {
+        res.set(HEADERS);
         next();
     });
-    app.use('/api', express.json({ limit: '8kb' }));
-    app.get('/health', endpoint(async () => {
-        await db.$queryRaw`SELECT 1 FROM rooms LIMIT 1`;
-        return { status: 'ok' };
-    }));
-    app.get('/api/rooms', endpoint(() => rooms.lobby()));
-    app.post('/api/rooms', endpoint(req => rooms.enter(sessionHash(req), req.body)));
-    app.post('/api/rooms/:id/join', endpoint(req => rooms.enter(sessionHash(req), req.body, roomCode(req))));
-    app.get('/api/rooms/:id/state', endpoint(req => {
-        const version = Number(req.query.version);
-        return rooms.state(roomCode(req), sessionHash(req), Number.isSafeInteger(version) ? version : undefined);
-    }));
-
-    const action = endpoint(req => rooms.act(roomCode(req), sessionHash(req), readCommand(req)));
-    app.post('/api/rooms/:id/:kind(start|bid|play|joker|combo|continue|leave)', action);
-    app.patch('/api/rooms/:id/:kind(settings)', action);
-    app.use('/api', (_req, res) => {
-        res.status(404).json({ code: 'not_found', error: 'Неизвестный запрос' });
+    app.get('/health', async (_req: Request, res: Response) => {
+        try {
+            await db.$queryRaw`SELECT 1 FROM rooms LIMIT 1`;
+            res.json({ status: 'ok' });
+        } catch (error) {
+            logError('GET /health', error);
+            res.status(503).json({ code: 'unavailable', error: 'Сервер временно недоступен' });
+        }
     });
     app.use(express.static(path.resolve(__dirname, '../../public')));
-    app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
-        if (error instanceof RequestError) {
-            res.status(error.status).json({ code: error.code, error: error.message });
-            return;
-        }
-        if (error instanceof Error && 'status' in error && (error.status === 400 || error.status === 413)) {
-            res.status(error.status).json({ code: 'invalid_body', error: 'Некорректный запрос' });
-            return;
-        }
-        console.error('Ошибка обработки запроса', error instanceof Error ? error.name : 'Unknown');
-        res.status(503).json({ code: 'unavailable', error: 'Сервер временно недоступен' });
-    });
 
     const server = createServer(app);
+    const limits = new Limits(proxies, clock);
+    const tables = new LiveTables(server, rooms, limits);
     const cleanup = setInterval(() => {
-        rooms.removeExpired().catch(() => console.error('Не удалось удалить просроченные комнаты'));
+        limits.forgetIdle();
+        rooms.removeExpired().catch(error => logError('Удаление просроченных комнат', error));
     }, 10 * 60_000);
     cleanup.unref();
+    server.once('listening', () => void tables.recover());
     server.once('close', () => clearInterval(cleanup));
-    return server;
+    return { server, close: () => tables.close() };
 }
 
 if (require.main === module) {
-    const db = new PrismaClient();
-    const server = createGameServer(db);
+    // The short format leaves query arguments out of the log: they contain cards and session hashes.
+    const db = new PrismaClient({ errorFormat: 'minimal' });
+    const { server, close } = createGameServer(db, Date.now, Number(process.env.TRUSTED_PROXIES ?? 0));
     const port = Number(process.env.PORT ?? 3000);
     server.listen(port, () => console.log('Игровой сервер запущен на порту ' + port));
-    const stop = () => server.close(() => { void db.$disconnect(); });
+    const stop = () => void close().then(() => db.$disconnect());
     process.once('SIGINT', stop);
     process.once('SIGTERM', stop);
 }

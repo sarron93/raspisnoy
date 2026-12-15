@@ -1,7 +1,6 @@
 :root {
   --grain: url("felt-grain.png");
   --bg: #101916;
-  --panel: #17241f;
   --line: #34443b;
   --cream: #f3ead7;
   --muted: #a7b3a5;
@@ -9,7 +8,23 @@
   --ink: #1e302d;
   --red: #993e41;
   --serif: Georgia, "Times New Roman", serif;
+  /* The only sizes in the interface. Gaps are 4, 8, 12, 16 and 24 px. */
+  --text-s: 12px;
+  --text-m: 14px;
+  --text-l: 16px;
+  --heading: 24px;
+  --title: 48px;
+  --control: 44px;
+  --control-s: 36px;
+  /* Cards in the hand and on the table. */
+  --card: 80px;
   font-family: "Avenir Next", "Segoe UI", Arial, sans-serif;
   color: var(--cream);
   background: var(--bg);
 }
+
+@media (max-width: 1199px), (max-height: 719px) { :root { --card: 72px; } }
+@media (min-width: 1440px) and (min-height: 860px) { :root { --card: 96px; } }
+@media (max-width: 1099px) { :root { --title: 32px; --card: 80px; } }
+@media (max-width: 640px) { :root { --card: 64px; } }
+@media (max-width: 350px), (max-width: 640px) and (max-height: 600px), (max-width: 1099px) and (max-height: 500px) { :root { --card: 56px; } }

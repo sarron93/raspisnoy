@@ -36,16 +36,17 @@ test('retrying start cannot reset a Kozel game in progress', () => {
     assert.equal(game.getGameState().cardsOnTable.length, 1);
 });
 
-test('combo priority is given privately to the seat deciding whether it may play', () => {
+test('when both seats hold a combination, only the one to move may declare it', () => {
     const game = startGame();
     game.players[0].hand = ['7', '8', '9', 'J'].map(rank => new Card('♥', rank));
     game.players[1].hand = ['7', '8', '9', 'J'].map(rank => new Card('♦', rank));
-    assert.equal('playerCombos' in game.getGameState(), false);
-    assert.equal('comboBlocked' in game.getGameState(), false);
-    assert.equal(game.getGameStateWithHand(0).comboBlocked, false);
-    assert.equal(game.getGameStateWithHand(1).comboBlocked, true);
-    game.players[1].hand[0] = new Card('♣', '7');
-    assert.equal(game.getGameStateWithHand(1).comboBlocked, false);
+    assert.equal('combos' in game.getGameState(), false);
+    assert.deepEqual(game.getGameStateWithHand(0).combos, ['hammer']);
+    assert.deepEqual(game.getGameStateWithHand(1).combos, []);
+    assert.equal(game.playCombo(1, 'hammer').success, false);
+    game.players[0].hand[0] = new Card('♣', '7');
+    assert.deepEqual(game.getGameStateWithHand(0).combos, []);
+    assert.deepEqual(game.getGameStateWithHand(1).combos, ['hammer']);
 });
 
 test('the table receives the actual deal number after continuing a Kozel game', () => {

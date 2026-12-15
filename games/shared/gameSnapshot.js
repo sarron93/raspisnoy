@@ -2,12 +2,26 @@ const PokerGame = require('../poker/PokerGame');
 const KozelGame = require('../kozel/KozelGame');
 const { Card, Deck } = require('./cardsDeck');
 
+// Raise the number when a saved field changes its name or meaning, and describe the step in UPGRADES.
+// Games saved before the number existed are in format 1.
+const FORMAT = 1;
+
+// UPGRADES[n] turns a game saved in format n into format n + 1.
+/** @type {Record<number, (snapshot: any) => any>} */
+const UPGRADES = {};
+
+function upgrade({ format = 1, ...snapshot }) {
+    if (format > FORMAT) throw new Error(`Saved game format ${format} is newer than ${FORMAT}`);
+    for (let n = format; n < FORMAT; n++) snapshot = UPGRADES[n](snapshot);
+    return snapshot;
+}
+
 // Private storage only. Player credentials and connection state belong to the room.
 function serializeGame(game) {
-    const players = game.players.map(({ playerId, name, hand, score, bid, tricks, hasBid }) => ({
-        playerId, name, hand, score, bid, tricks, hasBid,
+    const players = game.players.map(({ playerId, name, hand, score, bid, tricks, hasBid, bot }) => ({
+        playerId, name, hand, score, bid, tricks, hasBid, bot: Boolean(bot),
     }));
-    return structuredClone({ ...game, players });
+    return structuredClone({ ...game, players, format: FORMAT });
 }
 
 function restoreCard({ suit, rank, isSixSpades, jokerPower }) {
@@ -21,7 +35,8 @@ function restorePlay(play) {
 }
 
 /** @returns {PokerGame | KozelGame} */
-function restoreGame(snapshot) {
+function restoreGame(saved) {
+    const snapshot = upgrade(saved);
     let game;
     if (snapshot.gameType === 'poker') game = new PokerGame(snapshot.roomId, snapshot.maxPlayers);
     else if (snapshot.gameType === 'kozel') game = new KozelGame(snapshot.roomId);

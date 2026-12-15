@@ -9,10 +9,13 @@ datasource db {
 
 model Room {
   id         String       @id
+  // The list of open rooms shows this id. The room code stays at the table.
+  publicId   String       @unique @default(dbgenerated("gen_random_uuid()")) @map("public_id") @db.Uuid
   gameType   String       @map("game_type")
   maxPlayers Int          @map("max_players")
   testMode   Boolean      @default(false) @map("test_mode")
   shuffleMode String      @default("uniform") @map("shuffle_mode")
+  bots       Int          @default(0)
   phase      String       @default("waiting")
   createdAt  DateTime     @default(now()) @map("created_at")
   expiresAt  DateTime     @map("expires_at")

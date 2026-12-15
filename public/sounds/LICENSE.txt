@@ -1,0 +1,5 @@
+Casino Audio (1.1) by Kenney Vleugels, https://kenney.nl/assets/casino-audio
+License: Creative Commons Zero (CC0), http://creativecommons.org/publicdomain/zero/1.0/
+
+The files are converted from OGG to AAC and renamed:
+bid = chips-collide-4, deal = card-slide-7, card = card-slide-3, trick = card-shove-1.

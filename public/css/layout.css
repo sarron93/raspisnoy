@@ -1,15 +1,35 @@
-.game-main { padding: 27px 0 25px }
-.game-layout { display: grid; grid-template-columns: minmax(0,1fr) clamp(263px,24vw,316px); gap: clamp(24px,3vw,49px) }
+.game-main { padding: 24px 0 24px }
+.game-layout { display: grid; grid-template-columns: minmax(0,1fr) 320px; gap: 24px }
 .game, .side { min-width: 0 }
-.match-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 14px }
-.section-title { gap: 16px; flex-wrap: wrap }
-.round { color: #c0c6b7; font-size: 13px; padding: 6px 12px; border: 1px solid #425041; border-radius: 30px }
-.table-state { gap: 8px; padding-bottom: 6px; color: var(--muted); font-size: 13px }
-.table-state b { font-weight: 600; color: var(--cream); font-variant-numeric: tabular-nums }
-.mobile-trump, .compact-scores { display: none }
+.match-head { display: flex; align-items: center; gap: 8px; margin-bottom: 16px }
+.section-title { gap: 16px }
+/* Every status in the game looks the same. Gold means that the player has to act. */
+.tag, .round, .table-state > span, .hand-status, .your-seat {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 8px;
+    border: 1px solid #425041;
+    border-radius: 12px;
+    background: #1d2a22;
+    color: #c0c6b7;
+    font-size: var(--text-s);
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+}
+.tag-ok { border-color: #56704f; background: #263d2b; color: #b9d6b1; }
+.tag-bad { border-color: #7d4f49; background: #3b2724; color: #f0b0a5; }
+.tag-accent, .game:has(.your-seat.current) .hand-status, .your-seat.current { border-color: #a38a5b; background: #453d28; color: #f0d496; }
+.tags { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.table-state { gap: 8px }
+.table-state > .mobile-trump, #openScores { display: none }
 
 .screen { display: none; min-height: 100svh; }
 .screen.active { display: block; }
 [hidden], .hidden { display: none !important; }
-.round { white-space: nowrap; }
-.round:empty, .mobile-trump:empty { display: none; }
+.round:empty, .table-state > :empty { display: none; }
+/* The table takes all the height that the hand does not need, so the page never scrolls during a game. */
+.game { display: flex; flex-direction: column; height: calc(100svh - 121px); }
+.game > :not(.arena) { flex: none; }

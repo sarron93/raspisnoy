@@ -72,7 +72,7 @@ test('blind bidding and the selected mode order survive loading between poker ac
                 assert.equal(play.success, true);
                 if (play.waitingForJokerChoice) {
                     game = reload(game);
-                    assert.equal(game.chooseJoker(idx, 'high', '♣', 'high').success, true);
+                    assert.equal(game.chooseJoker(idx, 'high', '♣').success, true);
                 }
             }
             game = reload(game);
@@ -99,8 +99,8 @@ test('a pending low joker can lead and win after reload, counting once in Khapki
     assert.equal(game.playCard(1, 0).waitingForJokerChoice, true);
     game = reload(game);
     assert.ok(game.pendingJoker.card instanceof Card);
-    assert.equal(game.chooseJoker(0, 'low', '♦', 'high').success, false);
-    assert.equal(game.chooseJoker(1, 'low', '♦', 'high').success, true);
+    assert.equal(game.chooseJoker(0, 'low', '♦').success, false);
+    assert.equal(game.chooseJoker(1, 'low', '♦').success, true);
     game = reload(game);
     assert.equal(game.cardsPlayedThisTrick[0].card.jokerPower, 'low');
     assert.equal(game.playCard(0, 0).roundEnded, true);
