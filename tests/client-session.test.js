@@ -92,6 +92,18 @@ test('a move whose answer is lost is sent again unchanged, and a double click se
     assert.deepEqual(request(reloaded.last()), { event: 'resume', token: move.token, roomId });
 });
 
+test('leaving the game right after a move waits for the answer and is then sent', async () => {
+    const page = await seated();
+    playCard(page);
+    page.nodes.quitDialog.close = () => {};
+    page.nodes.confirmQuit.onclick();
+    assert.equal(page.last().kind, 'play');
+    await page.reply({ state: table({ version: 2, hand: [hand[0]], currentPlayer: 0 }) });
+    assert.deepEqual([page.last().event, page.last().kind, page.last().version], ['act', 'leave', 2]);
+    await page.reply({ left: true });
+    assert.equal(screen(page), 'menuScreen');
+});
+
 test('a move for an outdated table is dropped, explained and not repeated on the new hand', async () => {
     const page = await seated();
     playCard(page);

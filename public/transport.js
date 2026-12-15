@@ -4,6 +4,8 @@ const REPLY_TIMEOUT = 5000;
 const ROOM_COMMANDS = ['create', 'join', 'settings', 'start', 'bid', 'play', 'joker', 'combo', 'continue', 'leave', 'absent', 'addBot', 'removeBot', 'pause', 'unpause'];
 // What a player may do while the game is on pause.
 const PAUSE_COMMANDS = ['absent', 'unpause', 'leave'];
+// These do not depend on the cards, so they can wait until the server answers the previous command.
+const WAITING_COMMANDS = ['leave', 'pause'];
 
 function randomHex(bytes) {
     // getRandomValues is also available on HTTP origins such as a LAN address.
@@ -89,6 +91,8 @@ class RoomTransport {
         this.waiting = false;
         // People who ask for a seat at this table.
         this.seatRequests = [];
+        // A command of WAITING_COMMANDS to send next.
+        this.next = null;
     }
 
     start() {
@@ -173,9 +177,19 @@ class RoomTransport {
     }
 
     command(name, data = {}) {
+        if (this.session?.pending && WAITING_COMMANDS.includes(name)) {
+            this.next = name;
+            return;
+        }
         if (PAUSE_COMMANDS.includes(name) ? !this.game.canSend() : !this.game.canAct()) return;
         const pending = { name, data, version: this.game.gameState.version, actionId: randomHex(16) };
         this.submit({ ...this.session, pending });
+    }
+
+    sendNext() {
+        const name = this.next;
+        this.next = null;
+        if (name) this.command(name);
     }
 
     submit(session) {
@@ -264,6 +278,7 @@ class RoomTransport {
         // After a lost connection the same table can have a fresh countdown.
         if (!current || state.version > current.version || (unblock && state.version === current.version)) this.apply(state);
         else if (unblock) this.game.applyRoomState(current);
+        this.sendNext();
     }
 
     receive(state) {
@@ -319,6 +334,7 @@ class RoomTransport {
         this.recovering = false;
         this.game.applyRoomState(this.game.gameState);
         this.game.showActionError(message);
+        this.sendNext();
     }
 
     returnToMenu(reason, keepSeat = false) {
@@ -327,6 +343,7 @@ class RoomTransport {
         this.recovering = false;
         this.waiting = false;
         this.seatRequests = [];
+        this.next = null;
         this.game.resetRoom(reason);
         this.refreshSeats();
         if (this.socket.connected) this.sync();
