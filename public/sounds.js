@@ -1,10 +1,10 @@
 const SOUND_STORAGE = 'raspisnoy.sound';
 const SOUND_VOLUME = .5;
-// Seconds between two sounds of one step.
-const SOUND_STEP = .35;
-const SOUND_FILES = { card: ['card-1', 'card-2', 'card-3'], trick: ['trick'] };
+// Seconds between the last card of a trick and the trick itself.
+const TRICK_DELAY = .35;
+const SOUNDS = ['bid', 'deal', 'card', 'trick'];
 
-// Names the sounds of the step from one state of the table to the next, in their order.
+// Names the sounds of the step from one state of the table to the next.
 function tableSounds(previous, state) {
     if (!previous || previous.roomId !== state.roomId || state.version === previous.version) return [];
     const kozel = state.gameType === 'kozel';
@@ -12,9 +12,12 @@ function tableSounds(previous, state) {
     if (state.gameState === 'waiting' || (state.gameState === 'finished' && !kozel)) return [];
     const sameRound = previous.gameState !== 'waiting' && previous.modeIdx === state.modeIdx
         && previous.roundNumber === state.roundNumber && previous.players.length === state.players.length;
-    if (!sameRound) return [];
+    // In blind bidding the hand comes only after the player's own bid.
+    const dealt = state.hand.length > 0 && (!sameRound || !previous.hand.length);
+    if (!sameRound) return dealt ? ['deal'] : [];
     const laid = ({ cardsOnTable }) => (cardsOnTable || []).map(({ card }) => card.rank + card.suit);
     const taken = ({ players }) => players.reduce((sum, { tricks }) => sum + tricks, 0);
+    const bids = ({ players }) => players.filter(({ hasBid }) => hasBid).length;
     const before = laid(previous);
     const now = laid(state);
     // A poker trick sounds when its cards leave the table. In Kozel and at the end of a round
@@ -23,6 +26,8 @@ function tableSounds(previous, state) {
     return [
         now.some(card => !before.includes(card)) && 'card',
         trick && 'trick',
+        bids(state) > bids(previous) && 'bid',
+        dealt && 'deal',
     ].filter(Boolean);
 }
 
@@ -46,15 +51,15 @@ class TableSounds {
             this.output = this.context.createGain();
             this.output.gain.value = SOUND_VOLUME;
             this.output.connect(this.context.destination);
-            for (const file of Object.values(SOUND_FILES).flat()) void this.load(file);
+            for (const name of SOUNDS) void this.load(name);
         }
         if (this.context.state !== 'running') this.context.resume().catch(() => {});
     }
 
-    async load(file) {
+    async load(name) {
         try {
-            const response = await fetch(`sounds/${file}.m4a`);
-            if (response.ok) this.buffers.set(file, await this.context.decodeAudioData(await response.arrayBuffer()));
+            const response = await fetch(`sounds/${name}.m4a`);
+            if (response.ok) this.buffers.set(name, await this.context.decodeAudioData(await response.arrayBuffer()));
         } catch {
             // The game goes on without this sound.
         }
@@ -71,13 +76,12 @@ class TableSounds {
     }
 
     follow(previous, state) {
-        tableSounds(previous, state).forEach((name, index) => this.play(name, index * SOUND_STEP));
+        const names = tableSounds(previous, state);
+        for (const name of names) this.play(name, name === 'trick' && names.includes('card') ? TRICK_DELAY : 0);
     }
 
     play(name, delay) {
-        // Several files of one sound keep a row of cards from sounding mechanical.
-        const files = SOUND_FILES[name];
-        const buffer = this.buffers.get(files[Math.floor(Math.random() * files.length)]);
+        const buffer = this.buffers.get(name);
         if (!this.enabled || !buffer || document.hidden || this.context.state !== 'running') return;
         const source = this.context.createBufferSource();
         source.buffer = buffer;
