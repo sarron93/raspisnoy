@@ -47,7 +47,7 @@ test('a pending joker is private and a stored deadline advances the round exactl
     match.command('friend', 'play', { cardIdx: 0 }, 0);
     assert.equal(match.view('friend').pendingJoker.isFirstCard, true);
     assert.equal(match.view('host').pendingJoker, undefined);
-    match.command('friend', 'joker', { choice: 'low', suit: '♦', cardType: 'high' }, 0);
+    match.command('friend', 'joker', { choice: 'low', suit: '♦' }, 0);
     match.command('host', 'play', { cardIdx: 0 }, 1000);
     const state = match.view('host');
     assert.equal(state.transitionAt, 6000);
@@ -80,6 +80,9 @@ test('Kozel preserves seats, penalties and scores across the round break', () =>
         if (round === 1) {
             assert.equal(state.gameState, 'roundEnd');
             match.command('friend', 'continue', {}, 0);
+            assert.equal(match.view('friend').isReady, true);
+            assert.equal(match.view('host').gameState, 'roundEnd');
+            match.command('host', 'continue', {}, 0);
         } else {
             assert.equal(state.gameState, 'finished');
         }

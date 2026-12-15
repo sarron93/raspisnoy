@@ -75,17 +75,16 @@ test('only a valid choice by the joker owner can complete their pending play', (
     assert.equal(game.pendingJoker.isFirstCard, true);
     assert.equal(game.playCard(1, 0).success, false);
     assert.equal(game.playCard(0, 0).success, false);
-    for (const args of [[0, 'low', '♣', 'high'], [1, 'weak', '♣', 'high'],
-        [1, 'low', 'x', 'high'], [1, 'low', '♣', null]]) {
+    for (const args of [[0, 'low', '♣'], [1, 'weak', '♣'], [1, 'low', 'x'], [1, 'low', null]]) {
         assert.equal(game.chooseJoker(...args).success, false);
     }
     assert.equal(game.pendingJoker.card, joker);
     assert.equal(game.players[1].hand.length, 1);
     assert.equal(game.cardsPlayedThisTrick.length, 0);
-    const played = game.chooseJoker(1, 'low', '♣', 'high');
+    const played = game.chooseJoker(1, 'low', '♣');
     assert.equal(played.gameState.waitingForJokerChoice, false);
     assert.equal(played.gameState.leadSuit, '♣');
-    assert.equal(game.chooseJoker(1, 'high', '♣', 'low').success, false);
+    assert.equal(game.chooseJoker(1, 'high', '♣').success, false);
     assert.deepEqual(game.players.map(player => player.hand.length), [2, 1]);
 });
 
@@ -95,7 +94,7 @@ test('an opening low joker wins on off-suit discards without trumps, leads again
     deal(game, [[card('♦', '8'), card('♥', '7')], [card('♠', '6'), card('♥', '9')]]);
     game.trumpSuit = null;
     game.playCard(1, 0);
-    game.chooseJoker(1, 'low', '♣', 'high');
+    game.chooseJoker(1, 'low', '♣');
     const trick = game.playCard(0, 0);
     assert.equal(trick.trickEnded, true);
     assert.equal(trick.gameState.trickCompleted, true);
@@ -146,31 +145,28 @@ test('a responding high joker wins and a responding low joker leaves the trick t
     }
 });
 
-test('an opening low joker keeps the trick until a declared suit card or trump is played', () => {
+test('an opening low joker loses to the declared suit and trumps, an opening high joker beats everything', () => {
     const cases = [
-        ['high', [card('♠', '7'), card('♦', 'A'), card('♦', '8')], 1],
-        ['low', [card('♥', '7'), card('♥', '9'), card('♣', 'A')], 2],
-        ['low', [card('♣', 'A'), card('♥', '9'), card('♥', '7')], 0],
-        ['high', [card('♣', 'A'), card('♥', '9'), card('♥', '10')], 0],
-        ['high', [card('♥', '10'), card('♣', 'A'), card('♥', 'J')], 0],
-        ['low', [card('♣', 'A'), card('♥', '10'), card('♥', 'J')], 2],
-        ['low', [card('♠', '9'), card('♥', 'K'), card('♥', 'A')], 3],
-        ['high', [card('♥', '7'), card('♥', '8'), card('♦', 'A')], 2],
-        ['low', [card('♦', '8'), card('♣', '7'), card('♣', 'A')], 3],
+        ['low', [card('♥', '7'), card('♥', '9'), card('♥', '8')], 3],
+        ['low', [card('♥', '7'), card('♥', '9'), card('♣', '7')], 0],
+        ['low', [card('♣', 'A'), card('♥', 'A'), card('♣', '7')], 2],
+        ['low', [card('♠', 'A'), card('♦', 'A'), card('♥', '7')], 0],
+        ['low', [card('♠', 'A'), card('♦', 'A'), card('♦', '8')], 1],
+        ['high', [card('♥', 'A'), card('♣', 'A'), card('♥', 'K')], 1],
     ];
-    for (const [demand, replies, expected] of cases) {
+    for (const [choice, replies, expected] of cases) {
         const game = room('KHAPKI', 4);
         game.startGame();
         deal(game, [[replies[2]], [card('♠', '6')], [replies[0]], [replies[1]]]);
         game.trumpSuit = '♣';
         assert.equal(game.playCard(1, 0).waitingForJokerChoice, true);
-        assert.equal(game.chooseJoker(1, 'low', '♥', demand).success, true);
+        assert.equal(game.chooseJoker(1, choice, '♥').success, true);
         assert.equal(game.playCard(2, 0).success, true);
         assert.equal(game.playCard(3, 0).success, true);
         const result = game.playCard(0, 0);
         assert.equal(result.roundEnded, true);
         assert.equal(result.gameState.trickLeader, expected,
-            demand + ' hearts, replies ' + replies.map(c => c.rank + c.suit).join(', '));
+            choice + ' joker, replies ' + replies.map(c => c.rank + c.suit).join(', '));
     }
 });
 
@@ -182,7 +178,6 @@ test('the demanded card is the highest or lowest of the requested suit in each h
         game.cardsPlayedThisTrick = [{ playerIdx: 1, card: joker }];
         game.leadSuit = '♥';
         game.jokerCondition = { suit: '♥', cardType: demand };
-        game.jokerPlayerIdx = 1;
         game.players[0].hand = [card('♥', 'A'), card('♥', 'J'), card('♣', '6')];
         assert.deepEqual(game.getValidCards(game.players[0]), [index]);
     }

@@ -22,9 +22,18 @@ class Element {
     setAttribute(name, value) { this.attributes[name] = String(value); }
     getAttribute(name) { return this.attributes[name]; }
     append(...children) { this.children.push(...children); }
+    prepend(...children) { this.children.unshift(...children); }
     appendChild(child) { this.append(child); return child; }
     replaceChildren(...children) { this.children = children; }
-    set innerHTML(html) { this.replaceChildren(html); }
+    get firstChild() { return this.children[0]; }
+    // Only fixed drawings come as markup, so a flat list of their tags is enough.
+    set innerHTML(html) {
+        this.replaceChildren(...[...html.matchAll(/<(\w+)([^>]*)>/g)].map(([, tag, attributes]) => {
+            const node = new Element(tag);
+            node.className = /class="([^"]*)"/.exec(attributes)?.[1] ?? '';
+            return node;
+        }));
+    }
     set textContent(text) { this.replaceChildren(String(text)); }
     get textContent() { return this.children.map(node => node.textContent ?? node).join(''); }
 

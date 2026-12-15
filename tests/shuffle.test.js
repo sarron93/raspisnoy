@@ -74,7 +74,7 @@ test('home poker returns each trick exactly once, clears joker power and preserv
                 assert.ok(played.success);
                 if (played.waitingForJokerChoice) {
                     game = reload(game);
-                    assert.ok(game.chooseJoker(idx, 'low', '♥', 'high').success);
+                    assert.ok(game.chooseJoker(idx, 'low', '♥').success);
                 }
             }
             if (trick < round - 1) assert.ok(game.clearTrick().success);
