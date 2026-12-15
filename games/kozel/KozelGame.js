@@ -27,6 +27,7 @@ class KozelGame {
         this.gameType = 'kozel';
         this.maxPlayers = 2;
         this.shuffleMode = shuffleMode;
+        this.turnLimit = null;
 
         this.players = [];
         this.roundNumber = 0;
@@ -73,6 +74,7 @@ class KozelGame {
             bid: 0,
             tricks: 0,
             hasBid: true,
+            bot: false,
         });
 
         return { success: true, playerIdx: this.players.length - 1 };
@@ -121,6 +123,29 @@ class KozelGame {
         this.deck.dealHands(this.players, 4, firstSeat);
 
         this.currentPlayerIdx = this.firstPlayerIdx;
+    }
+
+    getCurrentPlayerIdx() {
+        return this.currentPlayerIdx;
+    }
+
+    // Made for a bot and when the time is up: the lowest card, or the cheapest cards
+    // that beat the attack. Combinations are never declared.
+    autoMove() {
+        const { hand } = this.players[this.currentPlayerIdx];
+        const strength = i => hand[i].isSixSpades ? 100
+            : KOZEL_RANK_ORDER[hand[i].rank] + (hand[i].suit === this.trumpSuit ? 0.5 : 0);
+        const total = set => set.reduce((sum, i) => sum + strength(i), 0);
+        const order = hand.map((_, i) => i).sort((a, b) => strength(a) - strength(b));
+        const attack = this.tableAttack;
+        if (!attack.length) return this.playCard(this.currentPlayerIdx, order.slice(0, 1), 'attack');
+
+        /** @type {number[][]} */
+        const none = [[]];
+        const beating = order.reduce((sets, i) => sets.concat(sets.map(set => [...set, i])), none)
+            .filter(set => set.length === attack.length && this.canBeatAll(attack, set.map(i => hand[i])))
+            .sort((a, b) => total(a) - total(b))[0];
+        return this.playCard(this.currentPlayerIdx, beating ?? order.slice(0, attack.length), beating ? 'beat' : 'discard');
     }
 
     canBeat(attackCard, defendCard) {

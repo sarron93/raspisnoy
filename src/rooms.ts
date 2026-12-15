@@ -13,11 +13,14 @@ type Entry = {
     maxPlayers: number;
     testMode: boolean;
     shuffleMode: 'uniform' | 'home';
+    turnLimit: number | null;
 };
 export type Command = { kind: string; version: number; actionId: string; data: Prisma.InputJsonObject };
 
 const ROOM_TTL = 24 * 60 * 60 * 1000;
 const OFFLINE_AFTER = 90_000;
+const RECOVERY_DELAY = 10_000;
+const TURN_LIMIT = { min: 5, max: 3600 };
 
 function entry(data: Record<string, unknown>): Entry {
     const playerName = typeof data.playerName === 'string' ? data.playerName.trim() : '';
@@ -36,7 +39,12 @@ function entry(data: Record<string, unknown>): Entry {
     if (shuffleMode !== 'uniform' && shuffleMode !== 'home') {
         throw new RequestError(400, 'invalid_shuffle', 'Неизвестный способ тасовки');
     }
-    return { playerName, gameType, maxPlayers, shuffleMode, testMode: gameType === 'poker' && data.testMode === true };
+    const turnLimit = data.turnLimit ?? null;
+    if (turnLimit !== null && (typeof turnLimit !== 'number' || !Number.isInteger(turnLimit)
+        || turnLimit < TURN_LIMIT.min || turnLimit > TURN_LIMIT.max)) {
+        throw new RequestError(400, 'invalid_turn_limit', `Лимит на ход: от ${TURN_LIMIT.min} до ${TURN_LIMIT.max} секунд`);
+    }
+    return { playerName, gameType, maxPlayers, shuffleMode, turnLimit, testMode: gameType === 'poker' && data.testMode === true };
 }
 
 async function lockRoom(tx: Tx, roomId: string, now: number) {
@@ -150,20 +158,22 @@ export class Rooms {
 
     private async refreshPresence(tx: Tx, room: LockedRoom, visitorId: string | null, now: number) {
         const { match, players } = room;
+        let anyChanged = false;
         for (const seat of players) {
             const visiting = seat.id === visitorId;
             const live = this.isLive(seat.id);
             const online = visiting || live || now - seat.lastSeenAt.getTime() < OFFLINE_AFTER;
-            if (!online) match.offline.add(seat.id);
+            match.setPresence(seat.id, online);
             const changed = seat.connected !== online;
+            anyChanged ||= changed;
             if (!changed && (!visiting || live)) continue;
             seat.connected = online;
             if (visiting) seat.lastSeenAt = new Date(now);
             await tx.roomPlayer.update({
                 where: { id: seat.id }, data: { connected: online, lastSeenAt: seat.lastSeenAt },
             });
-            if (changed) match.version++;
         }
+        if (anyChanged) match.touch(now);
         match.advance(now);
     }
 
@@ -182,6 +192,7 @@ export class Rooms {
                     ? new KozelGame(roomId, options.shuffleMode)
                     : new PokerGame(roomId, options.maxPlayers, options.shuffleMode);
                 if (game instanceof PokerGame) game.testMode = options.testMode;
+                game.turnLimit = options.turnLimit;
                 checkResult(game.addPlayer(playerId, options.playerName));
                 const expiresAt = now + ROOM_TTL;
                 const { players } = await tx.room.create({
@@ -248,9 +259,11 @@ export class Rooms {
                 if (kind === 'start') await dropSeats(tx, room, absentGuests(room));
                 match.command(playerId, kind, data, now);
                 await tx.gameAction.create({ data: { ...key, kind, data, version: match.version } });
-                if (kind === 'leave') {
-                    await tx.roomPlayer.delete({ where: { id: playerId } });
-                    room.players = room.players.filter(player => player.id !== playerId);
+                // The player has left or the table goes on without an absent one.
+                const gone = room.players.filter(({ id }) => !match.game.players.some(player => player.playerId === id));
+                if (gone.length) {
+                    await tx.roomPlayer.deleteMany({ where: { id: { in: gone.map(({ id }) => id) } } });
+                    room.players = room.players.filter(player => !gone.includes(player));
                 }
             }
             return { table: await save(tx, room, now, Boolean(command)), playerId };
@@ -277,6 +290,9 @@ export class Rooms {
         const now = new Date(this.clock());
         const active = { expiresAt: { gt: now }, phase: { not: 'finished' } };
         await this.db.roomPlayer.updateMany({ where: { connected: true, room: active }, data: { lastSeenAt: now } });
+        // Nobody could play while the server was down, so a turn must not run out at once.
+        const soon = new Date(now.getTime() + RECOVERY_DELAY);
+        await this.db.game.updateMany({ where: { transitionAt: { lt: soon }, room: active }, data: { transitionAt: soon } });
         const rooms = await this.db.room.findMany({
             where: { ...active, OR: [{ players: { some: { connected: true } } }, { game: { transitionAt: { not: null } } }] },
             select: { id: true },

@@ -9,7 +9,7 @@ export class RequestError extends Error {
 
 export type Engine = PokerGame | KozelGame;
 export type CommandData = Record<string, unknown>;
-type Result = { success: boolean; error?: string; trickEnded?: boolean; roundEnded?: boolean };
+type Result = { success: boolean; error?: string };
 
 export function checkResult(result: Result) {
     if (!result.success) throw new RequestError(422, 'invalid_move', result.error || 'Недопустимый ход');
@@ -19,13 +19,56 @@ export function invalidSession() {
     return new RequestError(401, 'invalid_session', 'Место в комнате больше недоступно.');
 }
 
+const TRICK_DELAY = 3000;
+const ROUND_DELAY = 5000;
+const BOT_DELAY = 1500;
+
 export class Match {
     readonly offline = new Set<string>();
 
     constructor(public game: Engine, public version: number, public transitionAt: Date | null) {}
 
     get paused() {
-        return this.offline.size > 0 && this.game.gameState !== 'waiting' && this.game.gameState !== 'finished';
+        return this.absentIdx >= 0 && this.game.gameState !== 'waiting' && this.game.gameState !== 'finished';
+    }
+
+    // The first player the table waits for. A bot plays for an absent player without a pause.
+    private get absentIdx() {
+        return this.game.players.findIndex(player => this.offline.has(player.playerId) && !player.bot);
+    }
+
+    // The creator decides what to do without an absent player, or the next one at the table.
+    private get deciderIdx() {
+        return this.game.players.findIndex(player => !this.offline.has(player.playerId));
+    }
+
+    // Every change of the table restarts the countdown to the next automatic step.
+    touch(now: number) {
+        const delay = this.stepDelay();
+        this.transitionAt = delay === null ? null : new Date(now + delay);
+        this.version++;
+    }
+
+    private stepDelay() {
+        const game = this.game;
+        if (this.paused || !['bidding', 'playing', 'roundEnd'].includes(game.gameState)) return null;
+        if (game instanceof PokerGame && game.trickCompleted) {
+            return game.currentTrick === game.cardsPerRound ? ROUND_DELAY : TRICK_DELAY;
+        }
+        const limit = game.turnLimit ? game.turnLimit * 1000 : null;
+        if (game.gameState === 'roundEnd' || !game.players[game.getCurrentPlayerIdx()].bot) return limit;
+        // The previous trick of Kozel stays on the table until the next attack.
+        return game instanceof KozelGame && game.lastTrick ? TRICK_DELAY : BOT_DELAY;
+    }
+
+    // A player who comes back takes the seat from the bot.
+    setPresence(id: string, online: boolean) {
+        if (!online) {
+            this.offline.add(id);
+            return;
+        }
+        const player = this.game.players.find(({ playerId }) => playerId === id);
+        if (player) player.bot = false;
     }
 
     private playerIndex(id: string) {
@@ -58,9 +101,15 @@ export class Match {
             ...state,
             playerIdx: idx,
             players: state.players.map((player, index) => ({
-                ...player, isConnected: !this.offline.has(game.players[index].playerId),
+                ...player, isConnected: !this.offline.has(game.players[index].playerId), isBot: game.players[index].bot,
             })),
             gamePaused: this.paused,
+            absence: this.paused ? {
+                playerIdx: this.absentIdx,
+                canDecide: this.deciderIdx === idx,
+                canRemove: game instanceof PokerGame && game.players.length > 2,
+            } : null,
+            turnLimit: game.turnLimit ?? null,
             version: this.version,
             transitionAt: this.transitionAt?.getTime() ?? null,
             roundFinished: this.roundFinished(),
@@ -70,20 +119,37 @@ export class Match {
         };
     }
 
-    // Called while the room row is locked. A restart or two simultaneous polls
+    // Called while the room row is locked. A restart or two simultaneous requests
     // must not deal the next round twice.
     advance(now: number) {
         if (this.paused || !this.transitionAt || this.transitionAt.getTime() > now) return;
+        checkResult(this.step());
+        this.touch(now);
+    }
+
+    private step(): Result {
         const game = this.game;
-        if (!(game instanceof PokerGame)) throw new Error('Unexpected timed transition');
-        checkResult(game.currentTrick === game.cardsPerRound ? game.endRound() : game.clearTrick());
-        this.transitionAt = null;
-        this.version++;
+        if (game instanceof KozelGame) return game.gameState === 'roundEnd' ? game.confirmRoundEnd() : game.autoMove();
+        if (!game.trickCompleted) return game.autoMove();
+        return game.currentTrick === game.cardsPerRound ? game.endRound() : game.clearTrick();
+    }
+
+    private replaceAbsent(idx: number, data: CommandData): Result {
+        const game = this.game;
+        if (!this.paused || data.playerIdx !== this.absentIdx) return { success: false, error: 'Игрок уже вернулся' };
+        if (idx !== this.deciderIdx) throw new RequestError(403, 'not_host', 'Доступно только создателю комнаты');
+        const absent = game.players[this.absentIdx];
+        if (data.choice === 'bot') {
+            absent.bot = true;
+            return { success: true };
+        }
+        if (data.choice !== 'remove' || !(game instanceof PokerGame)) return { success: false, error: 'Неизвестный выбор' };
+        return game.removePlayer(this.absentIdx);
     }
 
     command(id: string, kind: string, data: CommandData, now: number) {
         const idx = this.playerIndex(id);
-        if (this.paused) throw new RequestError(409, 'paused', 'Ждём возвращения игрока');
+        if (this.paused && kind !== 'absent') throw new RequestError(409, 'paused', 'Ждём возвращения игрока');
         if ((kind === 'start' || kind === 'settings') && idx !== 0) {
             throw new RequestError(403, 'not_host', 'Доступно только создателю комнаты');
         }
@@ -94,17 +160,10 @@ export class Match {
                 throw new RequestError(422, 'already_started', 'Игра уже началась');
             }
             game.players.splice(idx, 1);
-            this.version++;
-            return;
+        } else {
+            checkResult(kind === 'absent' ? this.replaceAbsent(idx, data) : this.play(idx, kind, data));
         }
-
-        const result = this.play(idx, kind, data);
-        checkResult(result);
-        if (game instanceof PokerGame) {
-            if (result.roundEnded) this.transitionAt = new Date(now + 5000);
-            else if (result.trickEnded) this.transitionAt = new Date(now + 3000);
-        }
-        this.version++;
+        this.touch(now);
     }
 
     private play(idx: number, kind: string, data: CommandData): Result {

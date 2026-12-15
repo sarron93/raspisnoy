@@ -6,6 +6,10 @@ function shuffleLabel(mode) {
     return mode === 'home' ? 'Домашняя тасовка' : 'Равномерная тасовка';
 }
 
+function playerLabel({ name, isBot }) {
+    return (isBot ? 'Бот · ' : '') + name;
+}
+
 function countLabel(count, one, few, many) {
     const units = count % 10;
     const teens = count % 100 >= 11 && count % 100 <= 14;
@@ -193,9 +197,29 @@ class OnlinePokerGame {
         document.getElementById('roundFinishedNotification')?.remove();
     }
 
-    canAct() {
+    // Counts down the turn of the current player when the room has a limit.
+    updateTurnTimer() {
+        clearTimeout(this.turnTimer);
+        const timer = document.getElementById('turnTimer');
+        timer.textContent = '';
+        const state = this.gameState;
+        if (!state?.turnLimit || !state.transitionAt || state.trickCompleted) return;
+        if (state.gameState !== 'roundEnd' && state.players[this.getCurrentPlayerIdx()]?.isBot) return;
+        const tick = () => {
+            const remaining = Math.max(0, state.transitionAt - Date.now());
+            timer.textContent = `${Math.ceil(remaining / 1000)} сек`;
+            if (remaining) this.turnTimer = setTimeout(tick, remaining % 1000 || 1000);
+        };
+        tick();
+    }
+
+    canSend() {
         const { session, recovering } = this.transport;
-        return Boolean(session && !session.pending && !recovering && this.gameState && !this.gameState.gamePaused);
+        return Boolean(session && !session.pending && !recovering && this.gameState);
+    }
+
+    canAct() {
+        return this.canSend() && !this.gameState.gamePaused;
     }
 
     canPlay() {
@@ -205,20 +229,32 @@ class OnlinePokerGame {
 
     updateRoomAvailability() {
         let message = '';
+        let absence = null;
         const { session, recovering } = this.transport;
         if (session && recovering) {
             message = 'Восстанавливаем соединение с комнатой…';
         } else if (this.gameState?.gamePaused) {
-            message = 'Игра на паузе. Ждём возвращения игрока.';
+            absence = this.gameState.absence;
+            message = `Игра на паузе. Ждём возвращения игрока ${this.gameState.players[absence.playerIdx].name}.`;
         }
         const notice = document.getElementById('roomConnectionNotice');
         notice.textContent = message;
         notice.hidden = !message;
         if (message) {
-            const menu = this.textElement('button', 'В меню', 'room-join-btn');
-            menu.type = 'button';
-            menu.onclick = () => this.transport.returnToMenu('', true);
-            notice.append(menu);
+            const addButton = (text, onClick) => {
+                const button = this.textElement('button', text, 'room-join-btn');
+                button.type = 'button';
+                button.onclick = onClick;
+                notice.append(button);
+                return button;
+            };
+            if (absence?.canDecide) {
+                const { playerIdx, canRemove } = absence;
+                const decide = choice => this.transport.command('absent', { playerIdx, choice });
+                addButton('Заменить ботом', () => decide('bot')).disabled = !this.canSend();
+                if (canRemove) addButton('Играть без игрока', () => decide('remove')).disabled = !this.canSend();
+            }
+            addButton('В меню', () => this.transport.returnToMenu('', true));
         }
         const blocked = Boolean(message || session?.pending);
         document.getElementById('menuScreen').inert = blocked;
@@ -242,9 +278,11 @@ class OnlinePokerGame {
         document.getElementById('displayRoomId').textContent = state.roomId;
         this.updateRoomAvailability();
         this.clearRoundNotification();
+        this.updateTurnTimer();
 
         if (state.gameState === 'waiting') {
-            document.getElementById('roomShuffle').textContent = shuffleLabel(state.shuffleMode);
+            document.getElementById('roomShuffle').textContent = shuffleLabel(state.shuffleMode)
+                + (state.turnLimit ? ` · Лимит на ход ${state.turnLimit} сек` : '');
             this.showScreen('waitingScreen');
             this.updatePlayersList();
         } else if (state.gameState === 'finished') {
@@ -282,6 +320,7 @@ class OnlinePokerGame {
         document.getElementById('playerHand').replaceChildren();
         document.getElementById('controlArea').replaceChildren();
         this.clearRoundNotification();
+        this.updateTurnTimer();
         this.updateRoomAvailability();
         this.showScreen('menuScreen');
         this.updateStatus(reason, reason ? 'error' : 'success');
@@ -292,7 +331,12 @@ class OnlinePokerGame {
         if (!playerName) { alert('Введите ваше имя!'); return; }
         const gameType = this.getSelectedGameType();
         const shuffleMode = document.getElementById('shuffleMode').value || 'uniform';
-        this.transport.enter(null, { playerName, maxPlayers: gameType === 'kozel' ? 2 : 4, testMode, gameType, shuffleMode });
+        const limit = document.getElementById('turnLimit');
+        if (!limit.reportValidity()) return;
+        const turnLimit = limit.value ? Number(limit.value) : null;
+        this.transport.enter(null, {
+            playerName, maxPlayers: gameType === 'kozel' ? 2 : 4, testMode, gameType, shuffleMode, turnLimit,
+        });
     }
 
     joinRoom(roomId = document.getElementById('roomIdInput').value.trim().toUpperCase()) {
@@ -550,7 +594,7 @@ class OnlinePokerGame {
             } else {
                 const art = this.textElement('div', '', 'seat-art');
                 art.appendChild(this.textElement('span', Array.from(player.name)[0]?.toUpperCase() || '', 'avatar'));
-                const name = this.textElement('b', player.name, 'seat-name');
+                const name = this.textElement('b', playerLabel(player), 'seat-name');
                 name.title = player.name;
                 seat.append(art, name);
             }
@@ -593,7 +637,7 @@ class OnlinePokerGame {
                 row.setAttribute('data-player', own ? 'you' : String(idx));
                 const name = document.createElement('td');
                 name.title = player.name;
-                name.append(this.textElement('i', '', 'name-dot ' + this.seatPosition(idx)), own ? 'Вы' : player.name);
+                name.append(this.textElement('i', '', 'name-dot ' + this.seatPosition(idx)), own ? 'Вы' : playerLabel(player));
                 row.append(name, this.textElement('td', player.tricks));
                 if (bids) row.appendChild(this.textElement('td', player.hasBid ? player.bid : '—'));
                 if (kozel) row.appendChild(this.textElement('td', player.handLength));

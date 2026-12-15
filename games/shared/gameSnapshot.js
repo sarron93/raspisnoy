@@ -4,8 +4,8 @@ const { Card, Deck } = require('./cardsDeck');
 
 // Private storage only. Player credentials and connection state belong to the room.
 function serializeGame(game) {
-    const players = game.players.map(({ playerId, name, hand, score, bid, tricks, hasBid }) => ({
-        playerId, name, hand, score, bid, tricks, hasBid,
+    const players = game.players.map(({ playerId, name, hand, score, bid, tricks, hasBid, bot }) => ({
+        playerId, name, hand, score, bid, tricks, hasBid, bot: Boolean(bot),
     }));
     return structuredClone({ ...game, players });
 }

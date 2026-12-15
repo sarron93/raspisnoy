@@ -17,6 +17,7 @@ class OnlineGame {
         this.gameType = 'poker';
         this.maxPlayers = maxPlayers;
         this.shuffleMode = shuffleMode;
+        this.turnLimit = null;
         this.playedCards = [];
         this.players = [];
         this.gameState = 'waiting';
@@ -48,7 +49,7 @@ class OnlineGame {
     addPlayer(playerId, name) {
         if (this.gameState !== 'waiting') return { success: false, error: 'Игра уже началась' };
         if (this.players.length >= this.maxPlayers) return { success: false, error: 'Комната заполнена' };
-        this.players.push({ playerId, name, hand: [], score: 0, bid: -1, tricks: 0, hasBid: false });
+        this.players.push({ playerId, name, hand: [], score: 0, bid: -1, tricks: 0, hasBid: false, bot: false });
         return { success: true, playerIdx: this.players.length - 1 };
     }
 
@@ -125,6 +126,37 @@ class OnlineGame {
         this.gameState = mode.hasBidding ? 'bidding' : 'playing';
         if (!mode.hasBidding) this.autoAssignBids();
         return this.getGameState();
+    }
+
+    // The round is dealt again for the remaining players. Scores stay.
+    removePlayer(playerIdx) {
+        if (!['bidding', 'playing'].includes(this.gameState)) return { success: false, error: 'Игра не активна' };
+        if (this.players.length < 3) return { success: false, error: 'Нужно минимум 2 игрока' };
+        // A round that has been played to the end still counts.
+        if (this.trickCompleted && this.currentTrick === this.cardsPerRound && this.endRound().finished) {
+            return { success: true };
+        }
+        for (const player of this.players) this.playedCards.push(...player.hand);
+        if (this.pendingJoker) this.playedCards.push(this.pendingJoker.card);
+
+        const falling = this.getCurrentMode() === GameMode.CLASSIC && this.getCardsPerRound(this.modeRoundCount + 1) < this.cardsPerRound;
+        this.players.splice(playerIdx, 1);
+        if (playerIdx < this.dealerIdx) this.dealerIdx--;
+        this.dealerIdx %= this.players.length;
+        this.actualRounds = this.getMaxRounds();
+        this.modeRoundCount = this.matchingRound(falling);
+        this.startRound();
+        return { success: true };
+    }
+
+    // A smaller table has another number of rounds. Classic continues from the same
+    // number of cards where it can, and never grows again once it has started to fall.
+    matchingRound(falling) {
+        const last = this.actualRounds - 1;
+        if (this.getCurrentMode() !== GameMode.CLASSIC) return Math.min(this.modeRoundCount, last);
+        let peak = 0;
+        while (this.getCardsPerRound(peak + 1) > this.getCardsPerRound(peak)) peak++;
+        return falling ? Math.max(peak, this.actualRounds - this.cardsPerRound) : Math.min(this.modeRoundCount, peak);
     }
 
     autoAssignBids() {
@@ -229,6 +261,22 @@ class OnlineGame {
         pending.card.jokerPower = choice;
         this.pendingJoker = null;
         return this.placeCard(playerIdx, pending.card);
+    }
+
+    // Made for a bot and when the time is up: the smallest bid or the lowest allowed card.
+    autoMove() {
+        const playerIdx = this.getCurrentPlayerIdx();
+        if (this.pendingJoker) return this.chooseJoker(playerIdx, 'low', '♠');
+        if (this.gameState === 'bidding') {
+            const result = this.makeBid(playerIdx, 0);
+            return result.success ? result : this.makeBid(playerIdx, 1);
+        }
+        const player = this.players[playerIdx];
+        // The joker goes last. Of two equal cards a trump is the stronger one.
+        const strength = ({ isSixSpades, value, suit }) => isSixSpades ? 100 : value + (suit === this.trumpSuit ? 0.5 : 0);
+        const lowest = this.getValidCards(player).reduce((best, i) =>
+            strength(player.hand[i]) < strength(player.hand[best]) ? i : best);
+        return this.playCard(playerIdx, lowest);
     }
 
     placeCard(playerIdx, card) {

@@ -1,7 +1,7 @@
 const ROOM_STORAGE = 'raspisnoy.room';
 const SAVED_SEAT_PREFIX = 'raspisnoy.seat.';
 const REPLY_TIMEOUT = 5000;
-const ROOM_COMMANDS = ['create', 'join', 'settings', 'start', 'bid', 'play', 'joker', 'combo', 'continue', 'leave'];
+const ROOM_COMMANDS = ['create', 'join', 'settings', 'start', 'bid', 'play', 'joker', 'combo', 'continue', 'leave', 'absent'];
 
 function randomHex(bytes) {
     // getRandomValues is also available on HTTP origins such as a LAN address.
@@ -142,7 +142,8 @@ class RoomTransport {
     }
 
     command(name, data = {}) {
-        if (!this.game.canAct()) return;
+        // The only thing to decide during a pause is what to do without the absent player.
+        if (name === 'absent' ? !this.game.canSend() : !this.game.canAct()) return;
         const pending = { name, data, version: this.game.gameState.version, actionId: randomHex(16) };
         this.submit({ ...this.session, pending });
     }
@@ -216,7 +217,8 @@ class RoomTransport {
         this.recovering = false;
         if (pending) this.save({ resumeToken, roomId: state.roomId });
         // A newer table may have arrived while the reply was on its way.
-        if (!current || state.version > current.version) this.apply(state);
+        // After a lost connection the same table can have a fresh countdown.
+        if (!current || state.version > current.version || (unblock && state.version === current.version)) this.apply(state);
         else if (unblock) this.game.applyRoomState(current);
     }
 

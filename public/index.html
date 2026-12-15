@@ -48,6 +48,10 @@
                 </select>
                 <p id="shuffleHelp" class="shuffle-help"></p>
               </div>
+              <div class="input-group">
+                <label for="turnLimit">Лимит на ход, секунд</label>
+                <input type="number" id="turnLimit" placeholder="Без лимита" min="5" max="3600" step="1" inputmode="numeric">
+              </div>
               <button type="button" class="btn btn-primary" onclick="game.createRoom()">Создать комнату</button>
               <div class="join-room">
                 <label for="roomIdInput">Войти по коду</label>
@@ -114,7 +118,7 @@
             <section class="hand-section" aria-labelledby="handTitle">
               <div class="hand-head">
                 <div class="hand-heading"><h2 id="handTitle">Ваша рука</h2><span class="card-count" id="handCount"></span></div>
-                <span class="hand-status" aria-live="polite"><i class="dot" aria-hidden="true"></i><span id="turnBar"></span></span>
+                <span class="hand-status" aria-live="polite"><i class="dot" aria-hidden="true"></i><span id="turnBar"></span><span id="turnTimer" aria-hidden="true"></span></span>
               </div>
               <div class="hand-body">
                 <div class="hand" id="playerHand" role="group" aria-labelledby="handTitle"></div>
