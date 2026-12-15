@@ -114,7 +114,7 @@
           </div>
         </header>
         <main class="game-main game-layout">
-          <section class="game" aria-label="Игровой стол">
+          <section class="game" id="table" aria-label="Игровой стол">
             <div class="match-head">
               <div class="section-title"><h1 id="modeBar"></h1><span class="round" id="progressBar"></span></div>
               <div class="table-state"><span id="infoBar"></span><span class="mobile-trump" id="mobileTrump"></span></div>
@@ -123,6 +123,7 @@
               <div class="felt" aria-hidden="true"><div class="rose">✧</div></div>
               <div id="playersArea"></div>
               <div class="trick" id="cardsOnTable" aria-label="Карты на столе"></div>
+              <div class="bids" id="bidArea"></div>
               <div class="card-flights" id="cardFlights" aria-hidden="true"></div>
             </div>
             <section class="hand-section" aria-labelledby="handTitle">
@@ -130,10 +131,8 @@
                 <div class="hand-heading"><h2 id="handTitle">Ваша рука</h2><span class="card-count" id="handCount"></span></div>
                 <span class="hand-status" aria-live="polite"><i class="dot" aria-hidden="true"></i><span id="turnBar"></span><span id="turnTimer" aria-hidden="true"></span></span>
               </div>
-              <div class="hand-body">
-                <div class="hand" id="playerHand" role="group" aria-labelledby="handTitle"></div>
-                <div class="move" id="controlArea"></div>
-              </div>
+              <div class="hand" id="playerHand" role="group" aria-labelledby="handTitle"></div>
+              <div class="move" id="controlArea"></div>
             </section>
           </section>
           <aside class="side" aria-label="Информация о партии">

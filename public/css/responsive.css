@@ -22,11 +22,13 @@
     .hand-section { display: flex; flex-direction: column; margin-top: 12px; padding-top: 12px; }
     .game > .hand-section { flex: 1 0 auto; }
     .game > .arena { flex-grow: 1000; }
-    .hand-body { display: flex; flex: 1; flex-direction: column; align-items: stretch; gap: 0; }
-    .hand { flex: none; height: calc(var(--card) * 1.423 + 32px); margin-block: auto; padding: 20px 4px 12px; justify-content: center; }
-    .hand.hand-long { flex: none; padding: 20px 4px 12px; }
-    .hand:empty:has(+ .move .kozel-summary) { display: none; }
-    .move { width: 100%; min-height: 72px; margin-top: auto; padding: 0; }
+    .hand-head { justify-content: space-between; min-height: 0; }
+    .hand { flex: none; margin-block: auto; padding: 20px 4px 12px; }
+    .move, .move:has(.kozel-summary) { flex-flow: wrap; align-content: flex-end; justify-content: center; gap: 8px; min-height: 72px; margin-top: auto; padding: 0; text-align: center; }
+    .move > * { flex: 1 0 100%; min-width: 0; }
+    .move-extra { display: contents; }
+    .move-extra .btn { flex: 1 0 auto; padding-inline: 8px; }
+    .is-bidding .move { display: none; }
 }
 @media (max-width: 640px), (max-width: 1099px) and (max-height: 500px) {
     /* The title has its own line, all the tags share the next one. */
@@ -45,8 +47,6 @@
     .played { --seat-height: 92px; }
     .kozel-piles { --pile-w: clamp(40px, (100cqh - 184px) / 1.423, min(var(--card), 17cqw)); inset: 92px 12px 28px; column-gap: 12px; }
     .kozel-pile { max-width: calc(50% - 6px); }
-    .bid-option { flex: 1 1 24px; width: auto; max-width: var(--control); }
-    .bid-options:has(:nth-child(11)) .bid-option { flex-basis: 38px; }
     .foyer { width: calc(100% - 32px); padding-top: 24px; }
     .lobby-grid { grid-template-columns: 1fr; }
     .lobby-panel { padding: 16px; }
@@ -63,12 +63,10 @@
     .played { --w: min(var(--card), 24cqh); --seat-height: 88px; }
     .played:is(.w, .e) { --dy: 24px; }
     .played.s { --dy: 32px; }
-    .bid-options { gap: 3px; }
     .hand-section { margin-top: 4px; padding-top: 4px; }
-    .hand, .hand.hand-long { padding-block: 16px 4px; }
+    .hand { padding-block: 16px 4px; }
     .hand:not(.hand-long) { height: calc(var(--card) * 1.423 + 24px); }
     .move { min-height: 68px; gap: 4px; }
-    .bid-container { gap: 4px; }
 }
 @media (max-width: 350px) { .brand-mark, .score-icon, .card-count { display: none; } .match-head { gap: 4px; } .round, .table-state > span { padding: 0 6px; letter-spacing: -.1px; } .joker-choice-modal { padding: 16px; } .joker-btn { padding-inline: 4px; } }
 /* On a landscape phone, keep the hand next to the table throughout the deal. */

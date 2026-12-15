@@ -141,7 +141,9 @@ class TableMotion {
         if (current && current.dataset.player !== before.current) {
             pop(current.querySelector('.avatar, .dot'), 1.15);
             if (Number(current.dataset.player) === state.playerIdx) {
-                document.getElementById('controlArea').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' });
+                for (const id of ['controlArea', 'bidArea']) {
+                    document.getElementById(id).animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' });
+                }
             }
         }
         if (previous.players.length !== state.players.length) return;

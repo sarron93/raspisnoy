@@ -34,7 +34,7 @@ class Element {
             return node;
         }));
     }
-    set textContent(text) { this.replaceChildren(String(text)); }
+    set textContent(text) { this.replaceChildren(...(text === '' ? [] : [String(text)])); }
     get textContent() { return this.children.map(node => node.textContent ?? node).join(''); }
 
     byClass(name) { return this.find(node => node.classList.contains(name)); }

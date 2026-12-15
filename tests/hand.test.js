@@ -76,7 +76,7 @@ test('the 18-card hand retains every card, its rank and suit, and a distinct jok
     assert.equal(new Set(buttons.map(button => button.dataset.card)).size, 18);
 });
 
-test('the layout follows the remaining hand and returns to a single row and then a fan', () => {
+test('the layout follows the remaining hand and returns to a single row', () => {
     const { game, playerHand, render } = page(fullHand());
     for (const size of [18, 17, 10, 9, 7, 6]) {
         game.myHand = game.myHand.slice(0, size);
@@ -89,14 +89,14 @@ test('the layout follows the remaining hand and returns to a single row and then
 });
 
 test('blind bidding hides even a previously visible hand and retains legal bids for a dealer', () => {
-    const { game, controlArea, playerHand, render, sent } = page([card('A', '♥')], {
+    const { game, bidArea, playerHand, render, sent } = page([card('A', '♥')], {
         modeKey: 'BLIND', gameState: 'bidding', cardsPerRound: 2, forbiddenBid: 1, validCards: [],
         players: [{ name: 'Лев', isDealer: true, hasBid: false, bid: null }, { name: 'Ира', hasBid: true, bid: 1 }],
     });
     render();
     assert.equal(cards(playerHand).length, 0);
     assert.match(playerHand.textContent, /после вашей заявки/);
-    const bids = controlArea.find(node => node.classList.contains('bid-option'));
+    const bids = bidArea.find(node => node.classList.contains('bid-option'));
     assert.deepEqual(bids.map(b => b.tagName), ['button', 'button', 'button']);
     assert.ok(bids[1].disabled);
     bids[2].onclick();

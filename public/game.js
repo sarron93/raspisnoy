@@ -378,6 +378,7 @@ class OnlinePokerGame {
         document.getElementById('jokerChoiceModal')?.remove();
         document.getElementById('playerHand').replaceChildren();
         document.getElementById('controlArea').replaceChildren();
+        document.getElementById('bidArea').replaceChildren();
         this.clearRoundNotification();
         this.motion.shown = null;
         this.updateTurnTimer();
@@ -968,7 +969,10 @@ class OnlinePokerGame {
     updateControlArea() {
         if (!this.gameState) return;
         const area = document.getElementById('controlArea');
+        const bids = document.getElementById('bidArea');
         area.replaceChildren();
+        bids.replaceChildren();
+        document.getElementById('table').classList.toggle('is-bidding', this.gameState.gameState === 'bidding');
         if (this.gameState.gameType === 'kozel') {
             const currentPlayerIdx = this.getCurrentPlayerIdx();
             const isMyTurn = currentPlayerIdx === this.playerIdx;
@@ -1012,12 +1016,13 @@ class OnlinePokerGame {
                 return;
             }
 
+            const extra = this.textElement('div', '', 'move-extra');
             const button = (text, onClick, secondary = false, disabled = false) => {
                 const btn = this.textElement('button', text, 'btn ' + (secondary ? 'btn-secondary' : 'btn-primary'));
                 btn.type = 'button';
                 btn.onclick = onClick;
                 btn.disabled = disabled;
-                area.appendChild(btn);
+                (secondary ? extra : area).append(btn);
             };
             if (this.gameState.gameState === 'roundEnd' && this.gameState.roundSummary) {
                 area.appendChild(this.createKozelRoundSummary(this.gameState.roundSummary));
@@ -1045,6 +1050,7 @@ class OnlinePokerGame {
             const { combos } = this.gameState;
             if (combos.includes('hammer')) button('Молотка', () => this.submitKozelCombo('hammer'), true);
             if (combos.includes('moscow')) button('Москва', () => this.submitKozelCombo('moscow'), true);
+            if (extra.firstChild) area.append(extra);
             return;
         }
 
@@ -1057,19 +1063,18 @@ class OnlinePokerGame {
             area.appendChild(this.textElement('div', `Джокер требует ${strength} карту ${suit}`, 'message'));
         }
         if (state.gameState === 'bidding') {
-            if (myTurn) this.showBiddingInterface(area);
+            if (myTurn) this.showBids(bids);
         } else if (myTurn && state.gameState === 'playing') {
             this.showPlayHints(area);
         }
     }
 
-    showBiddingInterface(area) {
+    showBids(area) {
         const state = this.gameState;
         const forbidden = state.forbiddenBid;
-        const group = this.textElement('div', '', 'bid-container');
-        group.append(this.textElement('div', 'Сколько взяток возьмёте?', 'bid-title'));
+        area.append(this.textElement('div', 'Сколько взяток возьмёте?', 'bid-title'));
         if (forbidden !== null) {
-            group.append(this.textElement('div', `Сдающему нельзя заказать ${forbidden}`, 'move-hint'));
+            area.append(this.textElement('div', `Сдающему нельзя заказать ${forbidden}`, 'move-hint'));
         }
         const options = this.textElement('div', '', 'bid-options');
         for (let bid = 0; bid <= state.cardsPerRound; bid++) {
@@ -1082,8 +1087,7 @@ class OnlinePokerGame {
             }
             options.append(button);
         }
-        group.append(options);
-        area.append(group);
+        area.append(options);
     }
 
     showPlayHints(area) {

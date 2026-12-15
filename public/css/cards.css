@@ -9,45 +9,36 @@
 .small-suit { width:33cqw }
 .cap { width:43cqw }
 .big-suit { position:absolute; right:7cqw; bottom:7cqw; width:57cqw; height:57cqw }
-.hand-section { margin-top:16px; padding-top:16px; border-top:1px solid var(--line) }
-.hand-head { display:flex; align-items:center; justify-content:space-between; gap:12px }
-.hand-heading { display:flex; align-items:baseline; gap:12px }
-.card-count { color:var(--muted); font-size:var(--text-s) }
-.hand-status .dot { display:none }
-.game:has(.your-seat.current) .hand-status .dot { display:block; background:var(--gold) }
-/* Equal side columns keep the hand in the middle under the table. A long hand takes the space on the left. */
-.hand-body { --move: 200px; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,auto) minmax(var(--move),1fr); align-items:end; gap:16px }
-.hand-body:has(.bid-option:nth-child(5)) { --move: 236px; }
-.hand-body:has(.bid-option:nth-child(9)) { --move: 284px; }
-.hand { grid-column:2 }
-.hand { --card-w:var(--card); height:calc(var(--card) * 1.423 + 40px); display:flex; align-items:flex-start; padding:24px 16px 16px; min-width:0 }
-.in-hand { --lift:0px; --twist:0deg; position:relative; flex:none; width:var(--card-w); margin-left:calc(var(--card-w) * -.30); padding:0; background:none; border:none; transform-origin:50% 95%; transform:translateY(calc(var(--offset) + var(--lift))) rotate(var(--twist)); }
-.in-hand:first-child { margin-left:0 }
-.in-hand:disabled { cursor:default; opacity:1 }
-
-.card { display: block; }
-.hand-heading { flex-wrap: wrap; }
-.hand-status { min-width: 0; text-align: right; overflow-wrap: anywhere; }
+/* The move is in the same row as the title, so the cards have the full width and stay in the middle. */
+.hand-section { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 16px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+.hand-head { display: flex; align-items: center; gap: 12px; min-height: var(--control); }
+.hand-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; }
+.card-count { color: var(--muted); font-size: var(--text-s); }
+.hand-status { min-width: 0; }
 .hand-status:has(#turnBar:empty) { visibility: hidden; }
-.hand { --middle: 0; --spread: 6deg; }
-.hand:has(> .in-hand:nth-child(2)) { --middle: .5; }
-.hand:has(> .in-hand:nth-child(3)) { --middle: 1; }
-.hand:has(> .in-hand:nth-child(4)) { --middle: 1.5; }
-.hand:has(> .in-hand:nth-child(5)) { --middle: 2; }
-.hand:has(> .in-hand:nth-child(6)) { --middle: 2.5; --spread: 4deg; }
+.hand-status .dot { display: none; }
+.game:has(.your-seat.current) .hand-status .dot { display: block; background: var(--gold); }
+.hand { --card-w: var(--card); grid-column: 1 / -1; grid-row: 2; display: flex; align-items: flex-start; justify-content: center; min-width: 0; height: calc(var(--card) * 1.423 + 32px); padding: 16px 4px; }
+.hand:empty:has(+ .move .kozel-summary) { display: none; }
+.card { display: block; }
 .in-hand {
-    --index: 0;
-    --distance: calc(var(--index) - var(--middle));
-    --twist: calc(var(--distance) * var(--spread));
-    --offset: calc(var(--distance) * var(--distance) * 2px);
+    --lift: 0px;
+    position: relative;
+    flex: none;
+    width: var(--card-w);
+    margin-left: calc(var(--card-w) * -.30);
+    padding: 0;
+    border: none;
     border-radius: 7px;
+    background: none;
+    transform: translateY(var(--lift));
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
     -webkit-tap-highlight-color: transparent;
 }
-.in-hand:nth-child(2) { --index: 1; }
-.in-hand:nth-child(3) { --index: 2; }
-.in-hand:nth-child(4) { --index: 3; }
-.in-hand:nth-child(5) { --index: 4; }
-.in-hand:nth-child(6) { --index: 5; }
+.in-hand:first-child { margin-left: 0; }
+.in-hand:disabled { cursor: default; opacity: 1; }
 .in-hand[data-legal="true"] { --lift: -5px; }
 .in-hand[data-legal="true"] .card { outline: 1px solid #d5b678; outline-offset: 1px; }
 .in-hand[aria-pressed="true"], .in-hand:not(:disabled):focus-visible { --lift: -16px; }
@@ -58,19 +49,12 @@
 }
 .hand.hand-long {
     --columns: var(--hand-size);
-    flex: 1;
     display: grid;
     /* Only the exposed edges shrink. Reserve a full card for the end of each row. */
     grid-template-columns: repeat(calc(var(--columns) - 1), minmax(0, calc(var(--card-w) * .68))) var(--card-w);
-    justify-content: center;
     height: auto;
-    padding: 24px 4px 16px;
 }
-.hand-long .in-hand {
-    --offset: 0px;
-    --twist: 0deg;
-    margin-left: 0;
-}
+.hand-long .in-hand { margin-left: 0; }
 /* Here a long hand is in one row, so a thinner edge of each card stays visible. */
 @media (min-width: 641px) and (min-height: 501px) {
     .hand-full .index { left: 2cqw; width: 34cqw; font-size: 40cqw; }
@@ -80,7 +64,6 @@
     .hand-full .cap { width: 34cqw; }
 }
 .hand-hidden-message { margin: auto; color: var(--muted); font: italic var(--text-l)/1.5 var(--serif); text-align: center; }
-.in-hand { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 /* A finger on a playable card drags it instead of scrolling the page. */
 .in-hand[data-legal="true"] { touch-action: none; }
 .in-hand.is-dragged { z-index: 5; transition: none; }

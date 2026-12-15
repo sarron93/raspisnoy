@@ -1,6 +1,12 @@
-.move { grid-column:3; justify-self:end; width:var(--move); display:flex; flex-wrap:wrap; align-content:flex-end; gap:8px; padding-bottom:16px; text-align:center }
-.move-hint { display:block; font-size:var(--text-m); line-height:1.4; color:#c0cabc }
-.action { width:100%; min-height:var(--control); justify-content:center; gap:12px; border:1px solid #e8cb92; border-radius:6px; background:#e2c38a; color:#253023; font-size:var(--text-l); font-weight:650 }
+.move { display: flex; align-items: center; justify-content: flex-end; gap: 8px 16px; min-width: 0; overflow-wrap: anywhere; }
+.move > :where(.action, .btn) { flex: none; width: 200px; }
+/* Other actions of Kozel stand next to its four cards, so the main button never moves. */
+.move-extra { position: absolute; right: 0; bottom: 0; display: flex; flex-wrap: wrap; align-content: center; justify-content: flex-end; gap: 8px; width: 240px; height: calc(var(--card) * 1.423 + 32px); }
+.move .message, .move-hint { color: #c0cabc; font-size: var(--text-m); line-height: 1.5; }
+.move .warning { color: #e5c992; }
+.move:has(.kozel-summary) { grid-column: 1 / -1; grid-row: 2; flex-direction: column; padding-block: 16px; }
+.kozel-summary { width: 320px; text-align: left; }
+.action { min-height:var(--control); justify-content:center; gap:12px; border:1px solid #e8cb92; border-radius:6px; background:#e2c38a; color:#253023; font-size:var(--text-l); font-weight:650 }
 .action:hover, .action:focus-visible { background:#f2d6a0 }
 .action-arrow { margin-left:8px; font-size:var(--text-l); line-height:1; font-weight:400 }
 
@@ -22,16 +28,25 @@
 .btn-primary:is(:hover, :focus-visible):not(:disabled, .disabled) { background: #f2d6a0; }
 .btn-secondary:hover, .room-join-btn:not(:disabled):hover { background: #344639; }
 .btn:is(:disabled, .disabled), .action:disabled, .room-join-btn:disabled { background: #29352a; border-color: #40503d; color: #a4ad9a; }
-.move { min-width: 0; overflow-wrap: anywhere; }
-.move .btn { max-width: 100%; }
-.move > * { flex: 1 0 100%; }
-/* Kozel can offer four actions at once. The secondary ones share a row. */
-.move > .btn-secondary { flex: 1 0 auto; padding-inline: 8px; }
-.bid-container { display: grid; gap: 8px; }
-.move .message, .move-hint, .bid-title { color: #c0cabc; font-size: var(--text-m); line-height: 1.5; }
-.move .warning { color: #e5c992; }
-.bid-title { color: var(--cream); }
-.bid-options { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
-.bid-option { width: var(--control); min-height: var(--control); padding: 0; font-size: var(--text-l); border: 1px solid #62705a; border-radius: 5px; background: #22362a; color: var(--cream); }
-.bid-option:not(:disabled, .disabled):hover { color: #253023; border-color: #e8cb92; background: #e2c38a; }
-.bid-option:is(:disabled, .disabled) { opacity: .46; text-decoration: line-through; }
+/* The player bids right on the table: it is empty until the first card. */
+.bids { position: absolute; inset: 100px 0 32px; z-index: 3; display: grid; align-content: center; justify-items: center; gap: 8px; text-align: center; text-shadow: 0 1px 5px #14271c; }
+.bids:empty { display: none; }
+.arena:not(:has(.seat.north)) .bids { top: 32px; }
+.arena:has(.bid-option) .rose { visibility: hidden; }
+.bid-title { font-size: var(--text-l); line-height: 1.5; }
+.bid-options { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; max-width: min(476px, 100% - 36px); }
+.arena:has(.seat.west, .seat.east) .bid-options { max-width: min(476px, 100% - 138px); }
+.bid-option { width: var(--control); min-height: var(--control); padding: 0; font-size: var(--text-l); border: 1px solid #62705a; border-radius: 5px; background: #1b3025; color: var(--cream); box-shadow: 0 2px 6px #0a170e66; }
+.bid-option:not(:disabled):hover { color: #253023; border-color: #e8cb92; background: #e2c38a; }
+.bid-option:disabled { opacity: .46; text-decoration: line-through; }
+/* Eight numbers in a row keep a long deal in three rows on a phone. */
+@media (max-width: 640px) { .bid-options:where(:has(:nth-child(11))) .bid-option { width: 38px; } }
+/* On a low table the buttons are smaller, and the crossed out number speaks for the hint. */
+@container (max-height: 340px) {
+    .bids { inset-block: 96px 28px; gap: 4px; }
+    .bid-options { max-width: min(316px, 100% - 36px); }
+    .bids .bid-option { width: var(--control-s); min-height: var(--control-s); }
+}
+@container (max-height: 300px) {
+    .arena:has(.seat.north) .bids > :not(.bid-options) { display: none; }
+}
