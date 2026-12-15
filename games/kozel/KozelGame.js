@@ -495,7 +495,6 @@ class KozelGame {
             currentTrick: p0Tricks + p1Tricks,
             testMode: false,
             jokerCondition: null,
-            jokerPlayerIdx: null,
             kozel: {
                 penalties: this.penalties,
                 roundPoints: this.roundPoints,

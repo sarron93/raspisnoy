@@ -43,7 +43,6 @@ class OnlineGame {
         this.leadSuit = null;
         this.pendingJoker = null;
         this.jokerCondition = null;
-        this.jokerPlayerIdx = null;
     }
 
     addPlayer(playerId, name) {
@@ -179,8 +178,7 @@ class OnlineGame {
         if (!this.cardsPlayedThisTrick.length) return indices;
         const sameSuit = indices.filter(i => !hand[i].isSixSpades && hand[i].suit === this.leadSuit);
         const jokers = indices.filter(i => hand[i].isSixSpades);
-        if (this.jokerCondition && this.jokerPlayerIdx !== this.players.indexOf(player)) {
-            if (!sameSuit.length) return indices;
+        if (this.jokerCondition && sameSuit.length) {
             const high = this.jokerCondition.cardType === 'high';
             const requested = sameSuit.reduce((best, i) => {
                 const better = high ? hand[i].value > hand[best].value : hand[i].value < hand[best].value;
@@ -216,18 +214,16 @@ class OnlineGame {
         return this.placeCard(playerIdx, card);
     }
 
-    chooseJoker(playerIdx, choice, suit, cardType) {
+    chooseJoker(playerIdx, choice, suit) {
         const pending = this.pendingJoker;
         if (this.gameState !== 'playing' || this.trickCompleted || !pending || pending.playerIdx !== playerIdx) {
             return { success: false, error: 'Сейчас нельзя выбрать джокера' };
         }
         if (!JOKER_POWERS.includes(choice)) return { success: false, error: 'Недопустимая сила джокера' };
         if (pending.isFirstCard) {
-            if (!SUITS.includes(suit) || !JOKER_POWERS.includes(cardType)) {
-                return { success: false, error: 'Выберите масть и тип карт для джокера' };
-            }
-            this.jokerCondition = { suit, cardType };
-            this.jokerPlayerIdx = playerIdx;
+            if (!SUITS.includes(suit)) return { success: false, error: 'Выберите масть для джокера' };
+            // The joker's power is also the order: high asks for the highest cards, low for the lowest.
+            this.jokerCondition = { suit, cardType: choice };
             this.leadSuit = suit;
         }
         pending.card.jokerPower = choice;
@@ -245,33 +241,13 @@ class OnlineGame {
         const plays = this.cardsPlayedThisTrick;
         const highJoker = plays.find(({ card }) => card.isSixSpades && card.jokerPower !== 'low');
         if (highJoker) return highJoker.playerIdx;
+        // A low joker is weaker than any card. Spades are beaten only by spades.
         const ordinary = plays.filter(({ card }) => !card.isSixSpades);
-        if (!ordinary.length) return this.trickLeaderIdx;
-
-        let contenders;
-        let lowestWins = false;
-        if (this.jokerCondition && this.jokerPlayerIdx !== null) {
-            const { suit, cardType } = this.jokerCondition;
-            lowestWins = cardType === 'low';
-            contenders = ordinary.filter(({ card }) =>
-                card.suit === suit && (lowestWins ? card.value < 10 : card.value >= 10)
-            );
-            if (!contenders.length) {
-                // Only the declared suit or a trump can beat the opening low joker.
-                const eligible = ordinary.find(({ card }) => card.suit === suit || card.suit === this.trumpSuit);
-                return eligible?.playerIdx ?? this.jokerPlayerIdx;
-            }
-        } else {
-            const hasTrump = this.leadSuit !== '♠' && ordinary.some(({ card }) => card.suit === this.trumpSuit);
-            const winningSuit = hasTrump ? this.trumpSuit : this.leadSuit;
-            contenders = ordinary.filter(({ card }) => card.suit === winningSuit);
-            if (!contenders.length) return ordinary[0].playerIdx;
-        }
-        const winner = contenders.reduce((best, play) => {
-            const better = lowestWins ? play.card.value < best.card.value : play.card.value > best.card.value;
-            return better ? play : best;
-        });
-        return winner.playerIdx;
+        const hasTrump = this.leadSuit !== '♠' && ordinary.some(({ card }) => card.suit === this.trumpSuit);
+        const winningSuit = hasTrump ? this.trumpSuit : this.leadSuit;
+        const contenders = ordinary.filter(({ card }) => card.suit === winningSuit);
+        if (!contenders.length) return this.trickLeaderIdx;
+        return contenders.reduce((best, play) => play.card.value > best.card.value ? play : best).playerIdx;
     }
 
     completeTrick() {
@@ -360,7 +336,6 @@ class OnlineGame {
             currentTrick: this.currentTrick,
             testMode: this.testMode,
             jokerCondition: this.jokerCondition,
-            jokerPlayerIdx: this.jokerPlayerIdx,
             trickCompleted: this.trickCompleted,
             waitingForJokerChoice: Boolean(this.pendingJoker),
         };

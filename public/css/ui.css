@@ -118,8 +118,8 @@ input[type=checkbox] { accent-color: var(--gold); }
 .joker-suit-selection, .joker-cardtype-selection, .joker-options { margin-top: 18px; }
 .joker-suits, .joker-cardtype-options, .joker-options { display: flex; justify-content: center; gap: 6px; }
 .joker-suits, .joker-cardtype-options { margin-top: 7px; }
-.joker-suit-btn, .joker-cardtype-btn, .joker-btn { padding: 8px; background: #213429; border: 1px solid #54654f; color: var(--cream); border-radius: 5px; }
-.joker-cardtype-btn, .joker-btn { flex: 1; min-width: 0; display: grid; align-content: center; gap: 3px; font-size: 13px; }
+.joker-suit-btn, .joker-btn { padding: 8px; background: #213429; border: 1px solid #54654f; color: var(--cream); border-radius: 5px; }
+.joker-btn { flex: 1; min-width: 0; display: grid; align-content: center; gap: 3px; font-size: 13px; }
 .joker-suit-btn { min-width: 45px; font: 24px/1.1 var(--serif); }
 .joker-suit-btn:is([data-suit="♥"], [data-suit="♦"]) { color: #ef9c90; }
 .joker-choice-modal .selected, .joker-btn:hover { border-color: #d8b67b; background: #394637; }

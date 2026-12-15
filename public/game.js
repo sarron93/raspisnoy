@@ -878,45 +878,6 @@ class OnlinePokerGame {
             return this.myHand.map((_, i) => i);
         }
 
-        // ✅ Если есть условие джокера — находим ОДНУ конкретную карту
-        if (this.gameState.jokerCondition &&
-            this.gameState.jokerPlayerIdx !== this.playerIdx) {
-
-            const { suit, cardType } = this.gameState.jokerCondition;
-
-            // Находим все карты нужной масти (исключая джокеров)
-            const suitCards = this.myHand.map((card, i) => ({ card, index: i }))
-                .filter(({ card }) => card.suit === suit && !card.isSixSpades);
-
-            if (suitCards.length > 0) {
-                let validIndex = -1;
-
-                if (cardType === 'high') {
-                    // ✅ Находим ОДНУ старшую карту
-                    const maxCard = suitCards.reduce((max, current) =>
-                        current.card.value > max.card.value ? current : max
-                    );
-                    validIndex = maxCard.index;
-                    console.log(`🔍 Клиент: условие джокера → валидна только ${maxCard.card.rank}${maxCard.card.suit}`);
-                } else if (cardType === 'low') {
-                    // ✅ Находим ОДНУ младшую карту
-                    const minCard = suitCards.reduce((min, current) =>
-                        current.card.value < min.card.value ? current : min
-                    );
-                    validIndex = minCard.index;
-                    console.log(`🔍 Клиент: условие джокера → валидна только ${minCard.card.rank}${minCard.card.suit}`);
-                }
-
-                // ✅ Возвращаем ОДНУ карту + джокеры
-                const jokerIndices = this.myHand.map((_, i) => i).filter(i => this.myHand[i].isSixSpades);
-                return [validIndex, ...jokerIndices].filter(i => i !== -1);
-            }
-
-            // Если нет карт нужной масти — можно сбрасывать любые
-            return this.myHand.map((_, i) => i);
-        }
-
-        // ✅ Обычная логика (без условия джокера)
         const cardsOnTableCount = this.gameState.cardsOnTable ? this.gameState.cardsOnTable.length : 0;
         if (cardsOnTableCount === 0 || !this.gameState.leadSuit) {
             return this.myHand.map((_, i) => i);
@@ -931,7 +892,14 @@ class OnlinePokerGame {
 
         if (sameSuitIndices.length > 0) {
             const jokerIndices = this.myHand.map((_, i) => i).filter(i => this.myHand[i].isSixSpades);
-            return [...sameSuitIndices, ...jokerIndices];
+            const condition = this.gameState.jokerCondition;
+            if (!condition) return [...sameSuitIndices, ...jokerIndices];
+            // Джокер заказал масть: годится только самая старшая или самая младшая карта
+            const requested = sameSuitIndices.reduce((best, i) => {
+                const difference = this.myHand[i].value - this.myHand[best].value;
+                return (condition.cardType === 'high' ? difference > 0 : difference < 0) ? i : best;
+            });
+            return [requested, ...jokerIndices];
         }
 
         if (mode === '🃏 Бескозырка') {
@@ -1107,7 +1075,7 @@ class OnlinePokerGame {
             const suited = legal.some(index => this.myHand[index].suit === state.leadSuit && !this.myHand[index].isSixSpades);
             const trump = legal.some(index => this.myHand[index].suit === state.trumpSuit && !this.myHand[index].isSixSpades);
             if (suited) hint = 'Масть хода — ' + SUIT_NAMES[state.leadSuit].toLowerCase();
-            else if (trump && !state.jokerCondition) hint = 'Ходите козырем — ' + SUIT_NAMES[state.trumpSuit].toLowerCase();
+            else if (trump) hint = 'Ходите козырем — ' + SUIT_NAMES[state.trumpSuit].toLowerCase();
             else hint = 'Можно сбросить любую карту';
         } else if (state.mode === '😈 Мизер') {
             hint = 'Мизер · Старайтесь не брать взятки';
@@ -1168,51 +1136,42 @@ class OnlinePokerGame {
             this.textElement('div', 'Взятка ' + trickNumber, 'joker-question'));
 
         let suit = null;
-        let cardType = null;
         const powers = document.createElement('div');
         powers.className = 'joker-options';
-        const addChoice = (text, value, options, onSelect, className, id) => {
-            const button = this.textElement('button', text, className);
-            button.type = 'button';
-            if (id) button.id = id;
-            button.setAttribute('aria-pressed', 'false');
-            button.onclick = () => {
-                for (const other of options.children) {
-                    const chosen = other === button;
-                    other.classList.toggle('selected', chosen);
-                    other.setAttribute('aria-pressed', String(chosen));
-                }
-                onSelect(value);
-                for (const power of powers.children) power.disabled = !suit || !cardType;
-            };
-            options.appendChild(button);
-            return button;
-        };
         if (isFirstCard) {
             const suits = document.createElement('div');
             suits.className = 'joker-suits';
             for (const symbol of SUITS) {
-                const b = addChoice(symbol, symbol, suits, value => { suit = value; }, 'joker-suit-btn');
-                b.dataset.suit = symbol;
-                b.setAttribute('aria-label', SUIT_NAMES[symbol]);
+                const button = this.textElement('button', symbol, 'joker-suit-btn');
+                button.type = 'button';
+                button.dataset.suit = symbol;
+                button.setAttribute('aria-label', SUIT_NAMES[symbol]);
+                button.setAttribute('aria-pressed', 'false');
+                button.onclick = () => {
+                    for (const other of suits.children) {
+                        const chosen = other === button;
+                        other.classList.toggle('selected', chosen);
+                        other.setAttribute('aria-pressed', String(chosen));
+                    }
+                    suit = symbol;
+                    for (const power of powers.children) power.disabled = false;
+                };
+                suits.appendChild(button);
             }
-            const types = document.createElement('div');
-            types.className = 'joker-cardtype-options';
-            addChoice('Старшую', 'high', types, value => { cardType = value; }, 'joker-cardtype-btn', 'cardTypeHigh');
-            addChoice('Младшую', 'low', types, value => { cardType = value; }, 'joker-cardtype-btn', 'cardTypeLow');
             modal.append(this.textElement('div', 'Закажите масть', 'joker-suit-title joker-suit-selection'), suits,
-                this.textElement('div', 'Какую карту этой масти должны положить?', 'joker-cardtype-title joker-cardtype-selection'), types);
+                this.textElement('div', 'Какую карту этой масти должны положить?', 'joker-cardtype-title joker-cardtype-selection'));
+            powers.classList.add('joker-cardtype-options');
         }
         for (const [value, label, description] of [
-            ['high', 'Старший джокер', 'Берёт взятку'],
-            ['low', 'Младший джокер', isFirstCard ? 'Берёт, если никто не сыграет в масть или козырем' : 'Уступает взятку'],
+            ['high', isFirstCard ? 'Старшую' : 'Старший джокер', 'Берёт взятку'],
+            ['low', isFirstCard ? 'Младшую' : 'Младший джокер', isFirstCard ? 'Берёт, если никто не сыграет в масть или козырем' : 'Уступает взятку'],
         ]) {
             const button = this.textElement('button', label, 'joker-btn');
             button.type = 'button';
             button.id = value === 'high' ? 'jokerHigh' : 'jokerLow';
             button.disabled = isFirstCard;
             button.appendChild(this.textElement('span', description, 'joker-desc'));
-            button.onclick = () => this.sendJokerChoice(value, suit, cardType);
+            button.onclick = () => this.sendJokerChoice(value, suit);
             powers.appendChild(button);
         }
         modal.appendChild(powers);
@@ -1220,9 +1179,9 @@ class OnlinePokerGame {
         modal.showModal();
     }
 
-    sendJokerChoice(choice, suit = null, cardType = null) {
+    sendJokerChoice(choice, suit = null) {
         if (!this.gameState?.waitingForJokerChoice || !this.gameState.pendingJoker) return;
-        this.transport.command('joker', { choice, suit, cardType });
+        this.transport.command('joker', { choice, suit });
     }
 
     // ✅ МЕТОД: Обновление списка доступных комнат

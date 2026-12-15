@@ -115,7 +115,7 @@ export class Match {
                 case 'settings': return game.setRoomModes(data.modeKeys);
                 case 'bid': return game.makeBid(idx, data.bid);
                 case 'play': return game.playCard(idx, data.cardIdx);
-                case 'joker': return game.chooseJoker(idx, data.choice, data.suit, data.cardType);
+                case 'joker': return game.chooseJoker(idx, data.choice, data.suit);
             }
         } else {
             switch (kind) {
