@@ -2,5 +2,4 @@ Casino Audio (1.1) by Kenney Vleugels, https://kenney.nl/assets/casino-audio
 License: Creative Commons Zero (CC0), http://creativecommons.org/publicdomain/zero/1.0/
 
 The files are converted from OGG to AAC and renamed:
-deal = card-shuffle, card-1 = card-place-1, card-2 = card-place-2, card-3 = card-place-4,
-trick = card-shove-1, bid = chip-lay-1.
+card-1 = card-place-1, card-2 = card-place-2, card-3 = card-place-4, trick = card-shove-1.

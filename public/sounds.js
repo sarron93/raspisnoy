@@ -1,22 +1,29 @@
 const SOUND_STORAGE = 'raspisnoy.sound';
 const SOUND_VOLUME = .5;
-const SOUND_FILES = { deal: ['deal'], card: ['card-1', 'card-2', 'card-3'], trick: ['trick'], bid: ['bid'] };
+// Seconds between two sounds of one step.
+const SOUND_STEP = .35;
+const SOUND_FILES = { card: ['card-1', 'card-2', 'card-3'], trick: ['trick'] };
 
-// Names the sound of the step from one state of the table to the next.
-function tableSound(previous, state) {
-    if (!previous || previous.roomId !== state.roomId || state.version === previous.version) return null;
-    if (['waiting', 'finished'].includes(state.gameState)) return null;
+// Names the sounds of the step from one state of the table to the next, in their order.
+function tableSounds(previous, state) {
+    if (!previous || previous.roomId !== state.roomId || state.version === previous.version) return [];
+    const kozel = state.gameType === 'kozel';
+    // The last trick of a Kozel game comes together with its result, in poker the result comes later.
+    if (state.gameState === 'waiting' || (state.gameState === 'finished' && !kozel)) return [];
     const sameRound = previous.gameState !== 'waiting' && previous.modeIdx === state.modeIdx
         && previous.roundNumber === state.roundNumber && previous.players.length === state.players.length;
-    if (!sameRound) return 'deal';
+    if (!sameRound) return [];
     const laid = ({ cardsOnTable }) => (cardsOnTable || []).map(({ card }) => card.rank + card.suit);
-    const before = laid(previous);
-    if (laid(state).some(card => !before.includes(card))) return 'card';
     const taken = ({ players }) => players.reduce((sum, { tricks }) => sum + tricks, 0);
-    // In poker the trick leaves the table after a pause. In Kozel thrown off cards never lie on it.
-    if (before.length && !laid(state).length || taken(state) > taken(previous)) return 'trick';
-    const bids = ({ players }) => players.filter(({ hasBid }) => hasBid).length;
-    return bids(state) > bids(previous) ? 'bid' : null;
+    const before = laid(previous);
+    const now = laid(state);
+    // A poker trick sounds when its cards leave the table. In Kozel and at the end of a round
+    // they stay until the next attack or deal, so the trick sounds as soon as it is won.
+    const trick = kozel || state.roundFinished ? taken(state) > taken(previous) : before.length && !now.length;
+    return [
+        now.some(card => !before.includes(card)) && 'card',
+        trick && 'trick',
+    ].filter(Boolean);
 }
 
 class TableSounds {
@@ -64,11 +71,10 @@ class TableSounds {
     }
 
     follow(previous, state) {
-        const name = tableSound(previous, state);
-        if (name) this.play(name);
+        tableSounds(previous, state).forEach((name, index) => this.play(name, index * SOUND_STEP));
     }
 
-    play(name) {
+    play(name, delay) {
         // Several files of one sound keep a row of cards from sounding mechanical.
         const files = SOUND_FILES[name];
         const buffer = this.buffers.get(files[Math.floor(Math.random() * files.length)]);
@@ -76,6 +82,6 @@ class TableSounds {
         const source = this.context.createBufferSource();
         source.buffer = buffer;
         source.connect(this.output);
-        source.start();
+        source.start(this.context.currentTime + delay);
     }
 }
