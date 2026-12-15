@@ -21,12 +21,26 @@ const ROOM_TTL = 24 * 60 * 60 * 1000;
 const OFFLINE_AFTER = 90_000;
 const RECOVERY_DELAY = 10_000;
 const TURN_LIMIT = { min: 5, max: 3600 };
+const LOBBY_SIZE = 50;
+// How many versions back an answered command is remembered for a repeated request.
+const ACTION_HISTORY = 100;
+// Control and formatting characters, line separators and letters that look like an empty space.
+const INVISIBLE = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\u115f\u1160\u2800\u3164\uffa0]/gu;
 
-function entry(data: Record<string, unknown>): Entry {
-    const playerName = typeof data.playerName === 'string' ? data.playerName.trim() : '';
-    if (!playerName || playerName.length > 20) {
+const sameName = (a: string, b: string) => a.normalize('NFKC').toLowerCase() === b.normalize('NFKC').toLowerCase();
+
+function cleanName(value: unknown) {
+    const name = typeof value === 'string' ? value.replace(/\s+/g, ' ').replace(INVISIBLE, '').trim() : '';
+    if (!/[\p{L}\p{N}\p{P}\p{S}]/u.test(name) || name.length > 20) {
         throw new RequestError(400, 'invalid_name', 'Введите имя длиной от 1 до 20 символов');
     }
+    // The table calls the player's own seat this way.
+    if (sameName(name, 'Вы')) throw new RequestError(400, 'invalid_name', 'Выберите другое имя');
+    return name;
+}
+
+function entry(data: Record<string, unknown>): Entry {
+    const playerName = cleanName(data.playerName);
     const gameType = data.gameType ?? 'poker';
     if (gameType !== 'poker' && gameType !== 'kozel') {
         throw new RequestError(400, 'invalid_game', 'Неизвестная игра');
@@ -44,7 +58,9 @@ function entry(data: Record<string, unknown>): Entry {
         || turnLimit < TURN_LIMIT.min || turnLimit > TURN_LIMIT.max)) {
         throw new RequestError(400, 'invalid_turn_limit', `Лимит на ход: от ${TURN_LIMIT.min} до ${TURN_LIMIT.max} секунд`);
     }
-    return { playerName, gameType, maxPlayers, shuffleMode, turnLimit, testMode: gameType === 'poker' && data.testMode === true };
+    // A test deal always contains the joker, so it is not for real games.
+    const testMode = gameType === 'poker' && data.testMode === true && process.env.NODE_ENV !== 'production';
+    return { playerName, gameType, maxPlayers, shuffleMode, turnLimit, testMode };
 }
 
 async function lockRoom(tx: Tx, roomId: string, now: number) {
@@ -124,7 +140,8 @@ export class Rooms {
         const [waiting, activeRooms, totalPlayersConnected] = await Promise.all([
             this.db.room.findMany({
                 where: { ...active, phase: 'waiting', players: { some: online } },
-                orderBy: { createdAt: 'asc' },
+                orderBy: { createdAt: 'desc' },
+                take: LOBBY_SIZE,
                 select: {
                     id: true, gameType: true, maxPlayers: true, testMode: true, shuffleMode: true,
                     _count: { select: { players: { where: online } } },
@@ -133,7 +150,7 @@ export class Rooms {
             this.db.room.count({ where: { ...active, OR: [{ phase: { not: 'waiting' } }, { players: { some: online } }] } }),
             this.db.roomPlayer.count({ where: { ...online, room: active } }),
         ]);
-        const rooms = waiting.map(({ id, gameType, maxPlayers, testMode, shuffleMode, _count }) => ({
+        const rooms = waiting.reverse().map(({ id, gameType, maxPlayers, testMode, shuffleMode, _count }) => ({
             roomId: id, gameType, maxPlayers, testMode, shuffleMode,
             playerCount: _count.players, hasSpace: _count.players < maxPlayers,
         })).sort((a, b) => b.playerCount - a.playerCount);
@@ -214,6 +231,9 @@ export class Rooms {
                 if (match.game.gameState === 'waiting' && room.players.length >= room.maxPlayers) {
                     await dropSeats(tx, room, absentGuests(room).slice(0, 1));
                 }
+                if (match.game.players.some(player => sameName(player.name, options.playerName))) {
+                    throw new RequestError(409, 'name_taken', 'За столом уже есть игрок с таким именем');
+                }
                 checkResult(match.game.addPlayer(playerId, options.playerName));
                 room.players.push(await tx.roomPlayer.create({ data: { ...seat, roomId } }));
                 match.version++;
@@ -258,6 +278,7 @@ export class Rooms {
                 if (kind === 'start') await dropSeats(tx, room, absentGuests(room));
                 match.command(playerId, kind, data, now);
                 await tx.gameAction.create({ data: { ...key, kind, data, version: match.version } });
+                await tx.gameAction.deleteMany({ where: { roomId, version: { lt: match.version - ACTION_HISTORY } } });
                 // The player has left or the table goes on without an absent one.
                 const gone = room.players.filter(({ id }) => !match.game.players.some(player => player.playerId === id));
                 if (gone.length) {

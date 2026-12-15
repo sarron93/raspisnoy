@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { Server as HttpServer } from 'node:http';
 import { Server, Socket } from 'socket.io';
+import { Limits } from './limits';
+import { logError } from './log';
 import { invalidSession, RequestError } from './match';
 import { Command, Rooms, Table } from './rooms';
 
@@ -28,19 +30,36 @@ function roomCode({ roomId }: Payload) {
     return roomId;
 }
 
+// What each command may carry. Nothing else reaches the game or the action log.
+const COMMAND_FIELDS: Record<string, string[]> = {
+    start: [], leave: [], continue: [],
+    settings: ['modeKeys'],
+    absent: ['playerIdx', 'choice'],
+    bid: ['bid'],
+    play: ['cardIdx', 'action'],
+    joker: ['choice', 'suit'],
+    combo: ['comboType'],
+};
+const MAX_COMMAND_SIZE = 300;
+
 function readCommand({ kind, version, actionId, data }: Payload): Command {
     if (typeof kind !== 'string' || !Number.isSafeInteger(version) || Number(version) < 1
         || typeof actionId !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(actionId) || !isObject(data)) {
         throw new RequestError(400, 'invalid_command', 'Укажите версию партии и идентификатор команды');
     }
-    return { kind, version: Number(version), actionId, data: data as Command['data'] };
+    if (!Object.hasOwn(COMMAND_FIELDS, kind)) throw new RequestError(400, 'invalid_command', 'Неизвестная команда');
+    const known = Object.fromEntries(COMMAND_FIELDS[kind].filter(field => Object.hasOwn(data, field)).map(field => [field, data[field]]));
+    if (JSON.stringify(known).length > MAX_COMMAND_SIZE) {
+        throw new RequestError(400, 'invalid_command', 'Слишком длинная команда');
+    }
+    return { kind, version: Number(version), actionId, data: known as Command['data'] };
 }
 
-function describe(error: unknown) {
+function describe(error: unknown, where: string) {
     if (error instanceof RequestError) {
         return { status: error.status, code: error.code, message: error.message };
     }
-    console.error('Ошибка обработки команды', error instanceof Error ? error.name : 'Unknown');
+    logError(where, error);
     return { status: 503, code: 'unavailable', message: 'Сервер временно недоступен' };
 }
 
@@ -53,8 +72,12 @@ export class LiveTables {
     private recoverTimer?: NodeJS.Timeout;
     private closed = false;
 
-    constructor(server: HttpServer, private rooms: Rooms) {
-        this.io = new Server(server, { maxHttpBufferSize: 8 * 1024 });
+    constructor(server: HttpServer, private rooms: Rooms, private limits: Limits) {
+        this.io = new Server(server, {
+            maxHttpBufferSize: 8 * 1024,
+            allowRequest: (request, decide) => decide(null, limits.canConnect(request)),
+        });
+        this.io.engine.on('connection', connection => connection.once('close', limits.connected(connection.request)));
         rooms.isLive = playerId => this.hasListeners(seatChannel(playerId));
         this.io.on('connection', socket => this.listen(socket));
     }
@@ -62,9 +85,9 @@ export class LiveTables {
     async recover() {
         try {
             for (const roomId of await this.rooms.recover()) this.schedule(roomId, 0);
-        } catch {
+        } catch (error) {
             if (this.closed) return;
-            console.error('Не удалось восстановить партии, повторяем');
+            logError('Восстановление партий, повторяем', error);
             this.recoverTimer = setTimeout(() => void this.recover(), RETRY_DELAY);
         }
     }
@@ -83,13 +106,17 @@ export class LiveTables {
     }
 
     private listen(socket: Socket) {
+        const address = this.limits.address(socket.request);
         const on = (event: string, handler: (payload: Payload) => Promise<unknown>) => {
             socket.on(event, async (payload: unknown, reply: unknown) => {
                 if (typeof reply !== 'function') return;
+                const data = isObject(payload) ? payload : {};
                 try {
-                    reply(await handler(isObject(payload) ? payload : {}));
+                    this.limits.requests.take(address);
+                    reply(await handler(data));
                 } catch (error) {
-                    reply({ error: describe(error) });
+                    const details = [event, data.kind, data.roomId].filter(part => typeof part === 'string');
+                    reply({ error: describe(error, details.join(' ').slice(0, 60)) });
                 }
             });
         };
@@ -102,6 +129,8 @@ export class LiveTables {
         on('enter', async payload => {
             const roomId = payload.roomId == null ? undefined : roomCode(payload);
             const data = isObject(payload.data) ? payload.data : {};
+            this.limits.entries.take(address);
+            if (!roomId) this.limits.newRooms.take(address);
             return this.answer(socket, await this.rooms.enter(sessionHash(payload), data, roomId));
         });
         on('resume', async payload => {
@@ -160,7 +189,7 @@ export class LiveTables {
             try {
                 this.io.to(LOBBY).emit('lobby', await this.rooms.lobby());
             } catch (error) {
-                describe(error);
+                logError('Рассылка списка комнат', error);
             }
         }, LOBBY_DELAY);
     }
@@ -182,7 +211,7 @@ export class LiveTables {
         } catch (error) {
             // The room has been deleted or has expired.
             if (error instanceof RequestError) return;
-            describe(error);
+            logError('Автоматический шаг ' + roomId, error);
             this.schedule(roomId, RETRY_DELAY);
         }
     }

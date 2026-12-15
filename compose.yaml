@@ -1,6 +1,6 @@
 services:
   web:
-    image: nginx:stable-alpine
+    image: nginx:1.30.9-alpine
     restart: unless-stopped
     depends_on:
       app:
@@ -25,6 +25,8 @@ services:
         condition: service_healthy
     environment:
       PORT: "3000"
+      # Адрес игрока добавляет nginx из сервиса web. С ещё одним прокси перед ним укажите 2.
+      TRUSTED_PROXIES: "${TRUSTED_PROXIES:-1}"
       DATABASE_URL: postgresql://raspisnoy@localhost/raspisnoy?host=/var/run/postgresql
     volumes:
       - pg_socket:/var/run/postgresql:ro
@@ -42,7 +44,7 @@ services:
       start_period: 30s
 
   db:
-    image: postgres:17-bookworm
+    image: postgres:17.12-bookworm
     restart: unless-stopped
     network_mode: none
     command: ["postgres", "-c", "listen_addresses=", "-c", "hba_file=/etc/postgresql/pg_hba.conf"]
