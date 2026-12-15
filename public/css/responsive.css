@@ -61,6 +61,7 @@
       .mast-inner,.game-main { width:calc(100% - 24px) }
       .arena { margin:0 -5px }
       .seat { width:54px }
+      .seat-name.is-bot { font-size:10px }
       .hand { --card-w:21.5vw }
     }
 

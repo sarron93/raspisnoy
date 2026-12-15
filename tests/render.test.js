@@ -63,7 +63,7 @@ test('Kozel round summary shows both names and the updated penalties', () => {
     const { game, elements } = setup('kozel');
     Object.assign(game.gameState, {
         gameState: 'roundEnd', cardsOnTable: [], roundSummary: {
-            playerNames: [playerName, 'Ира'], roundPoints: [40, 80],
+            roundPoints: [40, 80],
             penalties: [2, 0], totalPenalties: [6, 4], isEggs: false,
         },
     });

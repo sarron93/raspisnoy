@@ -180,7 +180,7 @@ test('a replacement hand cannot submit a different card at the old selected inde
 
 test('the last Kozel trick retains both piles, winner and each card owner', () => {
     const { game, cardsOnTable } = page([], {
-        gameType: 'kozel', lastTrickWinner: { name: 'Ира' },
+        gameType: 'kozel', lastTrickWinner: { idx: 1 },
         cardsOnTable: [
             { card: card('7', '♦'), playerIdx: 0, trickComplete: true, isDefense: false },
             { card: card('A', '♦'), playerIdx: 1, trickComplete: true, isDefense: true },

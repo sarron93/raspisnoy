@@ -34,6 +34,8 @@ function roomCode({ roomId }: Payload) {
 const COMMAND_FIELDS: Record<string, string[]> = {
     start: [], leave: [], continue: [],
     settings: ['modeKeys'],
+    addBot: [],
+    removeBot: ['playerIdx'],
     absent: ['playerIdx', 'choice'],
     bid: ['bid'],
     play: ['cardIdx', 'action'],
@@ -178,7 +180,7 @@ export class LiveTables {
             }
             this.publishLobby();
         }
-        this.schedule(roomId, match.game.players.length ? this.rooms.nextDeadline(table) : null);
+        this.schedule(roomId, table.players.length ? this.rooms.nextDeadline(table) : null);
     }
 
     private publishLobby() {

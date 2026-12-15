@@ -13,6 +13,7 @@ model Room {
   maxPlayers Int          @map("max_players")
   testMode   Boolean      @default(false) @map("test_mode")
   shuffleMode String      @default("uniform") @map("shuffle_mode")
+  bots       Int          @default(0)
   phase      String       @default("waiting")
   createdAt  DateTime     @default(now()) @map("created_at")
   expiresAt  DateTime     @map("expires_at")

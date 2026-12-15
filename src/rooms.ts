@@ -97,10 +97,18 @@ function absentGuests({ match, players }: LockedRoom) {
         .map(seat => seat.id);
 }
 
+// The place of an absent guest goes to whoever joins a full waiting room.
+async function makeRoom(tx: Tx, room: LockedRoom) {
+    const { game } = room.match;
+    if (game.gameState === 'waiting' && game.players.length >= room.maxPlayers) {
+        await dropSeats(tx, room, absentGuests(room).slice(0, 1));
+    }
+}
+
 async function save(tx: Tx, room: LockedRoom, now: number, activity: boolean): Promise<Table> {
     const { match, players, roomId } = room;
     const changed = match.version !== room.version;
-    if (changed && match.game.players.length === 0) {
+    if (changed && players.length === 0) {
         await tx.room.delete({ where: { id: roomId } });
     } else if (changed) {
         await saveGame(tx, room, now, activity);
@@ -116,6 +124,7 @@ async function saveGame(tx: Tx, room: LockedRoom, now: number, activity: boolean
         where: { id: roomId },
         data: {
             phase,
+            bots: match.game.players.filter(player => player.bot).length,
             expiresAt: activity ? new Date(room.expiresAt) : undefined,
             game: {
                 update: {
@@ -143,16 +152,16 @@ export class Rooms {
                 orderBy: { createdAt: 'desc' },
                 take: LOBBY_SIZE,
                 select: {
-                    id: true, gameType: true, maxPlayers: true, testMode: true, shuffleMode: true,
+                    id: true, gameType: true, maxPlayers: true, testMode: true, shuffleMode: true, bots: true,
                     _count: { select: { players: { where: online } } },
                 },
             }),
             this.db.room.count({ where: { ...active, OR: [{ phase: { not: 'waiting' } }, { players: { some: online } }] } }),
             this.db.roomPlayer.count({ where: { ...online, room: active } }),
         ]);
-        const rooms = waiting.reverse().map(({ id, gameType, maxPlayers, testMode, shuffleMode, _count }) => ({
+        const rooms = waiting.reverse().map(({ id, gameType, maxPlayers, testMode, shuffleMode, bots, _count }) => ({
             roomId: id, gameType, maxPlayers, testMode, shuffleMode,
-            playerCount: _count.players, hasSpace: _count.players < maxPlayers,
+            playerCount: _count.players + bots, hasSpace: _count.players + bots < maxPlayers,
         })).sort((a, b) => b.playerCount - a.playerCount);
         return { rooms, stats: { activeRooms, totalPlayersConnected } };
     }
@@ -228,10 +237,9 @@ export class Rooms {
             const { match } = room;
             await this.refreshPresence(tx, room, playerId, now);
             if (!existing) {
-                if (match.game.gameState === 'waiting' && room.players.length >= room.maxPlayers) {
-                    await dropSeats(tx, room, absentGuests(room).slice(0, 1));
-                }
-                if (match.game.players.some(player => sameName(player.name, options.playerName))) {
+                await makeRoom(tx, room);
+                // A bot may have the same name: the table marks bots.
+                if (match.game.players.some(player => !player.bot && sameName(player.name, options.playerName))) {
                     throw new RequestError(409, 'name_taken', 'За столом уже есть игрок с таким именем');
                 }
                 checkResult(match.game.addPlayer(playerId, options.playerName));
@@ -276,6 +284,7 @@ export class Rooms {
                     throw new RequestError(409, 'stale_state', 'Состояние стола изменилось. Обновите ход.');
                 }
                 if (kind === 'start') await dropSeats(tx, room, absentGuests(room));
+                if (kind === 'addBot') await makeRoom(tx, room);
                 match.command(playerId, kind, data, now);
                 await tx.gameAction.create({ data: { ...key, kind, data, version: match.version } });
                 await tx.gameAction.deleteMany({ where: { roomId, version: { lt: match.version - ACTION_HISTORY } } });

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import PokerGame from '../games/poker/PokerGame';
 import KozelGame from '../games/kozel/KozelGame';
 
@@ -19,6 +20,7 @@ export function invalidSession() {
     return new RequestError(401, 'invalid_session', 'Место в комнате больше недоступно.');
 }
 
+const BOT_NAMES = ['Борис', 'Стасик', 'Мишаня'];
 const TRICK_DELAY = 3000;
 const ROUND_DELAY = 5000;
 const BOT_DELAY = 1500;
@@ -39,7 +41,7 @@ export class Match {
 
     // The creator decides what to do without an absent player, or the next one at the table.
     private get deciderIdx() {
-        return this.game.players.findIndex(player => !this.offline.has(player.playerId));
+        return this.game.players.findIndex(player => !this.offline.has(player.playerId) && !player.bot);
     }
 
     // Every change of the table restarts the countdown to the next automatic step.
@@ -113,6 +115,7 @@ export class Match {
                 canRemove: game instanceof PokerGame && game.players.length > 2,
             } : null,
             turnLimit: game.turnLimit ?? null,
+            maxPlayers: game.maxPlayers,
             version: this.version,
             transitionAt: this.transitionAt?.getTime() ?? null,
             roundFinished: this.roundFinished(),
@@ -150,10 +153,26 @@ export class Match {
         return game.removePlayer(this.absentIdx);
     }
 
+    private addBot(): Result {
+        const { players } = this.game;
+        const name = BOT_NAMES.find(name => !players.some(player => player.bot && player.name === name))!;
+        const result = this.game.addPlayer(randomUUID(), name);
+        if (result.success) players[players.length - 1].bot = true;
+        return result;
+    }
+
+    private removeBot(playerIdx: unknown): Result {
+        const { players, gameState } = this.game;
+        const idx = players.findIndex((player, index) => index === playerIdx && player.bot);
+        if (gameState !== 'waiting' || idx < 0) return { success: false, error: 'Бота уже нет за столом' };
+        players.splice(idx, 1);
+        return { success: true };
+    }
+
     command(id: string, kind: string, data: CommandData, now: number) {
         const idx = this.playerIndex(id);
         if (this.paused && kind !== 'absent') throw new RequestError(409, 'paused', 'Ждём возвращения игрока');
-        if ((kind === 'start' || kind === 'settings') && idx !== 0) {
+        if (['start', 'settings', 'addBot', 'removeBot'].includes(kind) && idx !== 0) {
             throw new RequestError(403, 'not_host', 'Доступно только создателю комнаты');
         }
 
@@ -163,6 +182,9 @@ export class Match {
                 throw new RequestError(422, 'already_started', 'Игра уже началась');
             }
             game.players.splice(idx, 1);
+            // The first player is the creator of the room, so it must be a person.
+            const next = game.players.findIndex(player => !player.bot);
+            if (next > 0) game.players.unshift(...game.players.splice(next, 1));
         } else {
             checkResult(kind === 'absent' ? this.replaceAbsent(idx, data) : this.play(idx, kind, data));
         }
@@ -172,6 +194,8 @@ export class Match {
     private play(idx: number, kind: string, data: CommandData): Result {
         const game = this.game;
         if (kind === 'start') return game.startGame();
+        if (kind === 'addBot') return this.addBot();
+        if (kind === 'removeBot') return this.removeBot(data.playerIdx);
         if (game instanceof PokerGame) {
             switch (kind) {
                 case 'settings': return game.setRoomModes(data.modeKeys);

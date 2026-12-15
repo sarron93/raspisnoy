@@ -82,6 +82,9 @@ input[type=checkbox] { accent-color: var(--gold); }
 .mode-help { font-size: 13px; margin-top: 14px; }
 .player-waiting.is-away { opacity: .45; }
 .player-waiting, .leaderboard-item { padding: 13px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.player-waiting:has(button) { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.player-waiting button { flex: none; margin: -7px 0; }
+.add-bot { padding-top: 13px; border-top: 1px solid var(--line); }
 .waiting-actions { display: flex; gap: 14px; align-items: center; margin-top: 17px; }
 .waiting-text { font-size: 14px; }
 .waiting-actions:has(#startBtn:not(.hidden)) .waiting-text { display: none; }
@@ -133,6 +136,7 @@ input[type=checkbox] { accent-color: var(--gold); }
 .player-result { flex: none; color: var(--gold); }
 .joker-btn:disabled { opacity: .52; }
 .joker-btn:disabled:hover { border-color: #54654f; background: #213429; }
+.move:has(.kozel-summary) { min-width: 190px; }
 .kozel-summary h3 { margin: 0 0 9px; font: 20px/1.2 var(--serif); }
 .kozel-summary table { width: 100%; margin-bottom: 12px; border-collapse: collapse; font-size: 13px; }
 .kozel-summary th, .kozel-summary td { padding: 5px 3px; border-bottom: 1px solid var(--line); }

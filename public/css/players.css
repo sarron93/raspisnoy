@@ -16,6 +16,8 @@
 
 .seat { pointer-events: none; }
 .seat-name { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The names of bots are short and stay whole even on a narrow seat. */
+.seat-name.is-bot { max-width: none; margin-inline: -20px; }
 .seat.current .avatar, .seat[aria-current="true"] .avatar { border-color: #e6c98a; outline-color: #7a7953; }
 .your-seat { max-width: 60%; white-space: nowrap; }
 

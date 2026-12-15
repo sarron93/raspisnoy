@@ -1,7 +1,7 @@
 const ROOM_STORAGE = 'raspisnoy.room';
 const SAVED_SEAT_PREFIX = 'raspisnoy.seat.';
 const REPLY_TIMEOUT = 5000;
-const ROOM_COMMANDS = ['create', 'join', 'settings', 'start', 'bid', 'play', 'joker', 'combo', 'continue', 'leave', 'absent'];
+const ROOM_COMMANDS = ['create', 'join', 'settings', 'start', 'bid', 'play', 'joker', 'combo', 'continue', 'leave', 'absent', 'addBot', 'removeBot'];
 
 function randomHex(bytes) {
     // getRandomValues is also available on HTTP origins such as a LAN address.

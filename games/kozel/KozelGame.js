@@ -388,7 +388,6 @@ class KozelGame {
                 ...(isDefenseBeat ? this.tableDefense.map(e => ({ ...e, isDefense: true })) : []),
             ],
             winnerIdx,
-            winnerName: this.players[winnerIdx]?.name || '',
         };
         this.tableAttack = [];
         this.tableDefense = [];
@@ -450,7 +449,6 @@ class KozelGame {
             roundPoints: [...this.roundPoints],
             penalties: [p0Penalty, p1Penalty],
             totalPenalties: [...this.penalties],
-            playerNames: this.players.map(p => p.name),
             isEggs,
             isFinished,
             eggsMultiplier: this.eggsMultiplier,
@@ -535,7 +533,7 @@ class KozelGame {
                 }
                 return [];
             })(),
-            lastTrickWinner: this.lastTrick ? { idx: this.lastTrick.winnerIdx, name: this.lastTrick.winnerName } : null,
+            lastTrickWinner: this.lastTrick ? { idx: this.lastTrick.winnerIdx } : null,
             leadSuit: this.tableAttack[0]?.card?.suit || null,
             currentTrick: p0Tricks + p1Tricks,
             testMode: false,
