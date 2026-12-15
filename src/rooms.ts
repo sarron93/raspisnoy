@@ -4,7 +4,7 @@ import { Prisma, PrismaClient } from '@prisma/client';
 import PokerGame from '../games/poker/PokerGame';
 import KozelGame from '../games/kozel/KozelGame';
 import { restoreGame, serializeGame } from '../games/shared/gameSnapshot';
-import { checkResult, invalidSession, Match, RequestError } from './match';
+import { checkResult, invalidSession, Match, RequestError, seatTaken } from './match';
 
 type Tx = Prisma.TransactionClient;
 type Entry = {
@@ -15,6 +15,10 @@ type Entry = {
     shuffleMode: 'uniform' | 'home';
     turnLimit: number | null;
 };
+// A person enters by the room code or picks a room from the public list.
+export type Door = { roomId?: string; publicId?: string };
+export type FreeSeat = { playerIdx: number; name: string; isBot: boolean };
+type Claim = { seatId: string; playerName: string };
 export type Command = { kind: string; version: number; actionId: string; data: Prisma.InputJsonObject };
 
 const ROOM_TTL = 24 * 60 * 60 * 1000;
@@ -74,6 +78,15 @@ async function lockRoom(tx: Tx, roomId: string, now: number) {
     const match = new Match(restoreGame(state), version, transitionAt);
     const { players, maxPlayers } = room;
     return { match, players, maxPlayers, roomId, version, expiresAt: room.expiresAt.getTime() };
+}
+
+const isStarted = ({ game }: Match) => game.gameState !== 'waiting' && game.gameState !== 'finished';
+
+function checkNameIsFree({ game }: Match, name: string, seatId?: string) {
+    // A bot may have the same name: the table marks bots.
+    if (game.players.some(player => !player.bot && player.playerId !== seatId && sameName(player.name, name))) {
+        throw new RequestError(409, 'name_taken', 'За столом уже есть игрок с таким именем');
+    }
 }
 
 type LockedRoom = Awaited<ReturnType<typeof lockRoom>>;
@@ -152,15 +165,16 @@ export class Rooms {
                 orderBy: { createdAt: 'desc' },
                 take: LOBBY_SIZE,
                 select: {
-                    id: true, gameType: true, maxPlayers: true, testMode: true, shuffleMode: true, bots: true,
+                    publicId: true, gameType: true, maxPlayers: true, testMode: true, shuffleMode: true, bots: true,
                     _count: { select: { players: { where: online } } },
+                    game: { select: { state: true } },
                 },
             }),
             this.db.room.count({ where: { ...active, OR: [{ phase: { not: 'waiting' } }, { players: { some: online } }] } }),
             this.db.roomPlayer.count({ where: { ...online, room: active } }),
         ]);
-        const rooms = waiting.reverse().map(({ id, gameType, maxPlayers, testMode, shuffleMode, bots, _count }) => ({
-            roomId: id, gameType, maxPlayers, testMode, shuffleMode,
+        const rooms = waiting.reverse().map(({ publicId, gameType, maxPlayers, testMode, shuffleMode, bots, _count, game }) => ({
+            publicId, hostName: restoreGame(game!.state).players[0].name, gameType, maxPlayers, testMode, shuffleMode,
             playerCount: _count.players + bots, hasSpace: _count.players + bots < maxPlayers,
         })).sort((a, b) => b.playerCount - a.playerCount);
         return { rooms, stats: { activeRooms, totalPlayersConnected } };
@@ -203,12 +217,33 @@ export class Rooms {
         match.advance(now);
     }
 
-    async enter(tokenHash: string, data: Record<string, unknown>, id?: string) {
+    // Seats of a started game that a person may take: bots and players without an open connection.
+    private freeSeats({ game }: Match): FreeSeat[] {
+        return game.players
+            .map(({ playerId, name, bot }, playerIdx) => ({ playerId, playerIdx, name, isBot: bot }))
+            .filter(({ playerId, isBot }) => isBot || !this.isLive(playerId))
+            .map(({ playerIdx, name, isBot }) => ({ playerIdx, name, isBot }));
+    }
+
+    private claim(match: Match, playerName: string, playerIdx: unknown): Claim | undefined {
+        if (playerIdx === undefined) return undefined;
+        if (!this.freeSeats(match).some(seat => seat.playerIdx === playerIdx)) throw seatTaken();
+        const seatId = match.game.players[Number(playerIdx)].playerId;
+        checkNameIsFree(match, playerName, seatId);
+        return { seatId, playerName };
+    }
+
+    async enter(tokenHash: string, data: Record<string, unknown>, door: Door)
+        : Promise<{ table: Table; playerId: string } | { table: Table; seats: FreeSeat[]; claim?: Claim }> {
         const options = entry(data);
         return this.db.$transaction(async tx => {
             // A retry after a lost response must not create another room or take a second seat.
             await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${tokenHash}, 0))`;
             const existing = await tx.roomPlayer.findUnique({ where: { tokenHash } });
+            const listed = door.publicId && !existing
+                ? await tx.room.findUnique({ where: { publicId: door.publicId }, select: { id: true } }) : null;
+            if (door.publicId && !existing && !listed) throw new RequestError(404, 'missing_room', 'Комната не найдена');
+            const id = door.roomId ?? listed?.id;
             const now = this.clock();
             const playerId = existing?.id ?? randomUUID();
             const roomId = existing?.roomId ?? id ?? randomBytes(3).toString('hex').toUpperCase();
@@ -236,17 +271,40 @@ export class Rooms {
             const room = await lockRoom(tx, roomId, now);
             const { match } = room;
             await this.refreshPresence(tx, room, playerId, now);
+            // Only the code opens a started game. The public list is for the rooms that still wait.
+            if (!existing && door.roomId && isStarted(match)) {
+                const seats = this.freeSeats(match);
+                if (!seats.length) throw new RequestError(409, 'no_seats', 'Свободных мест за столом нет');
+                const claim = this.claim(match, options.playerName, data.playerIdx);
+                return { table: await save(tx, room, now, false), seats, claim };
+            }
             if (!existing) {
                 await makeRoom(tx, room);
-                // A bot may have the same name: the table marks bots.
-                if (match.game.players.some(player => !player.bot && sameName(player.name, options.playerName))) {
-                    throw new RequestError(409, 'name_taken', 'За столом уже есть игрок с таким именем');
-                }
+                checkNameIsFree(match, options.playerName);
                 checkResult(match.game.addPlayer(playerId, options.playerName));
                 room.players.push(await tx.roomPlayer.create({ data: { ...seat, roomId } }));
                 match.version++;
             }
             return { table: await save(tx, room, now, !existing), playerId };
+        });
+    }
+
+    // The seat gets a new id, so the previous key and connections no longer lead to it.
+    async takeSeat(roomId: string, tokenHash: string, { seatId, playerName }: Claim) {
+        return this.db.$transaction(async tx => {
+            const now = this.clock();
+            const room = await lockRoom(tx, roomId, now);
+            await this.refreshPresence(tx, room, null, now);
+            const { match } = room;
+            const playerIdx = match.game.players.findIndex(player => player.playerId === seatId);
+            if (!isStarted(match) || !this.claim(match, playerName, playerIdx)) throw seatTaken();
+            const playerId = randomUUID();
+            match.takeSeat(seatId, playerId, playerName);
+            match.touch(now);
+            await tx.roomPlayer.deleteMany({ where: { id: seatId } });
+            const seat = await tx.roomPlayer.create({ data: { id: playerId, roomId, tokenHash, lastSeenAt: new Date(now) } });
+            room.players = [...room.players.filter(({ id }) => id !== seatId), seat];
+            return { table: await save(tx, room, now, true), playerId };
         });
     }
 

@@ -13,7 +13,7 @@ function readRoomSession() {
         const session = JSON.parse(sessionStorage.getItem(ROOM_STORAGE));
         if (!session || !/^[a-f0-9]{64}$/.test(session.resumeToken)) return null;
         if (session.pending && !ROOM_COMMANDS.includes(session.pending.name)) return null;
-        if (session.pending?.name !== 'create' && !/^[A-Z0-9]{6}$/.test(session.roomId)) return null;
+        if (!['create', 'join'].includes(session.pending?.name) && !/^[A-Z0-9]{6}$/.test(session.roomId)) return null;
         return session;
     } catch {
         return null;
@@ -83,10 +83,15 @@ class RoomTransport {
         this.recovering = Boolean(this.session);
         this.attempt = 0;
         this.retryDelay = 0;
+        // A player at the table has not let this person in yet.
+        this.waiting = false;
+        // People who ask for a seat at this table.
+        this.seatRequests = [];
     }
 
     start() {
-        this.socket = io();
+        // A closed page frees the seat at once, so the person can take it from another device.
+        this.socket = io({ closeOnBeforeunload: true });
         this.socket.on('connect', () => this.sync());
         this.socket.on('connect_error', () => this.connectionLost());
         this.socket.on('disconnect', reason => {
@@ -95,6 +100,17 @@ class RoomTransport {
             if (reason === 'io server disconnect') this.socket.connect();
         });
         this.socket.on('state', state => this.receive(state));
+        this.socket.on('requests', ({ roomId, requests }) => {
+            if (!this.session || (this.session.roomId && this.session.roomId !== roomId)) return;
+            this.seatRequests = requests;
+            this.game.updateRoomAvailability();
+        });
+        this.socket.on('admitted', reply => {
+            if (!this.waiting) return;
+            this.waiting = false;
+            if (reply.error) this.handleError(reply.error);
+            else this.settle(reply.state);
+        });
         this.socket.on('lobby', lobby => {
             if (!this.session) this.game.updateLobby(lobby);
         });
@@ -136,9 +152,22 @@ class RoomTransport {
         }
     }
 
-    enter(roomId, data) {
+    // A room is known by its code or, in the list of open rooms, by its public id.
+    enter({ roomId = null, publicId }, data) {
         if (this.session) return;
-        this.submit({ roomId, resumeToken: randomHex(32), pending: { name: roomId ? 'join' : 'create', data } });
+        const name = roomId || publicId ? 'join' : 'create';
+        this.submit({ roomId, publicId, resumeToken: randomHex(32), pending: { name, data } });
+    }
+
+    async answerSeatRequest(requestId, allow) {
+        try {
+            const reply = await this.socket.timeout(REPLY_TIMEOUT).emitWithAck('admit', { requestId, allow });
+            if (reply.error) this.game.showActionError(reply.error.message);
+        } catch {
+            // The new connection brings the requests that are still open.
+            return;
+        }
+        this.game.updateRoomAvailability();
     }
 
     command(name, data = {}) {
@@ -165,6 +194,8 @@ class RoomTransport {
         // Replies to anything sent over the old connection no longer matter.
         this.attempt++;
         clearTimeout(this.retryTimer);
+        this.waiting = false;
+        this.seatRequests = [];
         if (this.isFinished()) return;
         this.recovering = Boolean(this.session);
         if (!this.session) this.game.updateStatus('Не удалось подключиться. Повторяем попытку…', 'warning');
@@ -172,12 +203,12 @@ class RoomTransport {
     }
 
     async request() {
-        const { roomId, resumeToken: token, pending } = this.session || {};
+        const { roomId, publicId, resumeToken: token, pending } = this.session || {};
         let event = 'lobby';
         let payload = {};
         if (['create', 'join'].includes(pending?.name)) {
             event = 'enter';
-            payload = { token, roomId, data: pending.data };
+            payload = { token, roomId, publicId, data: pending.data };
         } else if (pending) {
             const { name: kind, data, version, actionId } = pending;
             event = 'act';
@@ -207,7 +238,19 @@ class RoomTransport {
         this.retryDelay = 0;
         if (reply.lobby) this.game.updateLobby(reply.lobby);
         else if (reply.left) this.returnToMenu('');
+        else if (reply.seats) this.chooseSeat(reply.seats);
+        else if (reply.waiting) {
+            this.recovering = false;
+            this.waiting = true;
+            this.game.updateRoomAvailability();
+        }
         else this.settle(reply.state);
+    }
+
+    chooseSeat(seats) {
+        const { roomId, pending: { data } } = this.session;
+        this.returnToMenu('');
+        this.game.showSeats(seats, playerIdx => this.enter({ roomId }, { ...data, playerIdx }));
     }
 
     settle(state) {
@@ -281,6 +324,8 @@ class RoomTransport {
         if (!keepSeat) this.seats.forget(this.session.resumeToken);
         this.save(null);
         this.recovering = false;
+        this.waiting = false;
+        this.seatRequests = [];
         this.game.resetRoom(reason);
         this.refreshSeats();
         if (this.socket.connected) this.sync();

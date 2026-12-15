@@ -1,13 +1,17 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Server as HttpServer } from 'node:http';
 import { Server, Socket } from 'socket.io';
 import { Limits } from './limits';
 import { logError } from './log';
-import { invalidSession, RequestError } from './match';
-import { Command, Rooms, Table } from './rooms';
+import { invalidSession, RequestError, seatTaken } from './match';
+import { Command, Door, Rooms, Table } from './rooms';
 
 type Payload = Record<string, unknown>;
 type Seat = { roomId: string; playerId: string };
+// Someone waits until a player at the table lets them take the seat.
+type SeatRequest = {
+    id: string; socket: Socket; roomId: string; tokenHash: string; seatId: string; playerName: string; admitted?: boolean;
+};
 
 const LOBBY = 'lobby';
 const LOBBY_DELAY = 300;
@@ -28,6 +32,15 @@ function roomCode({ roomId }: Payload) {
         throw new RequestError(404, 'missing_room', 'Комната не найдена');
     }
     return roomId;
+}
+
+function readDoor({ roomId, publicId }: Payload): Door {
+    if (roomId != null) return { roomId: roomCode({ roomId }) };
+    if (publicId == null) return {};
+    if (typeof publicId !== 'string' || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(publicId)) {
+        throw new RequestError(404, 'missing_room', 'Комната не найдена');
+    }
+    return { publicId };
 }
 
 // What each command may carry. Nothing else reaches the game or the action log.
@@ -70,6 +83,9 @@ function describe(error: unknown, where: string) {
 export class LiveTables {
     private io: Server;
     private timers = new Map<string, NodeJS.Timeout>();
+    private requests: SeatRequest[] = [];
+    // Rooms whose players now see a request, so they need to hear when it is gone.
+    private announced = new Set<string>();
     private lobbyTimer?: NodeJS.Timeout;
     private recoverTimer?: NodeJS.Timeout;
     private closed = false;
@@ -124,16 +140,44 @@ export class LiveTables {
         };
 
         on('lobby', async () => {
+            this.withdraw(socket);
+            // Going to the menu frees the seat at once, even if an old connection of the same person still hangs.
+            const seat: Seat | undefined = socket.data.seat;
+            if (seat) this.io.socketsLeave(seatChannel(seat.playerId));
             this.sit(socket, null);
             socket.join(LOBBY);
             return { lobby: await this.rooms.lobby() };
         });
         on('enter', async payload => {
-            const roomId = payload.roomId == null ? undefined : roomCode(payload);
+            const door = readDoor(payload);
             const data = isObject(payload.data) ? payload.data : {};
             this.limits.entries.take(address);
-            if (!roomId) this.limits.newRooms.take(address);
-            return this.answer(socket, await this.rooms.enter(sessionHash(payload), data, roomId));
+            if (!door.roomId && !door.publicId) this.limits.newRooms.take(address);
+            this.withdraw(socket);
+            const tokenHash = sessionHash(payload);
+            const entered = await this.rooms.enter(tokenHash, data, door);
+            if ('playerId' in entered) return this.answer(socket, entered);
+            const { table, seats, claim } = entered;
+            this.publish(table);
+            if (!claim) return { seats };
+            const { roomId } = table;
+            // Nobody is there to ask, so the code alone is enough.
+            if (!this.isAttended(table)) return this.answer(socket, await this.rooms.takeSeat(roomId, tokenHash, claim));
+            if (!socket.connected) return {};
+            this.requests.push({ id: randomUUID(), socket, roomId, tokenHash, ...claim });
+            this.announceRequests(table);
+            return { waiting: true };
+        });
+        on('admit', async ({ requestId, allow }) => {
+            const seat: Seat | undefined = socket.data.seat;
+            if (!seat) throw invalidSession();
+            const request = this.waiting(seat.roomId).find(({ id }) => id === requestId);
+            // Another player may have already answered.
+            if (!request) return {};
+            if (allow === true) await this.admit(request);
+            else this.refuse(request, new RequestError(403, 'refused', 'Вас не пустили за стол'));
+            await this.refresh(seat.roomId);
+            return {};
         });
         on('resume', async payload => {
             return this.answer(socket, await this.rooms.resume(roomCode(payload), sessionHash(payload)));
@@ -142,7 +186,10 @@ export class LiveTables {
             const command = readCommand(payload);
             return this.answer(socket, await this.rooms.act(roomCode(payload), sessionHash(payload), command));
         });
-        socket.on('disconnect', () => this.release(socket.data.seat));
+        socket.on('disconnect', () => {
+            this.withdraw(socket);
+            this.release(socket.data.seat);
+        });
     }
 
     private answer(socket: Socket, { table, playerId }: { table: Table; playerId: string }) {
@@ -153,12 +200,79 @@ export class LiveTables {
         return seated ? { state: this.rooms.view(table, playerId) } : { left: true };
     }
 
+    private isAttended({ match }: Table) {
+        return match.game.players.some(({ playerId }) => this.hasListeners(seatChannel(playerId)));
+    }
+
+    // The person has gone back to the menu, chosen another seat or lost the connection.
+    private withdraw(socket: Socket) {
+        const request = this.requests.find(request => request.socket === socket);
+        if (!request) return;
+        this.forget(request);
+        void this.refresh(request.roomId);
+    }
+
+    private waiting(roomId: string) {
+        return this.requests.filter(request => request.roomId === roomId && !request.admitted);
+    }
+
+    private forget(request: SeatRequest) {
+        this.requests = this.requests.filter(other => other !== request);
+    }
+
+    private refuse(request: SeatRequest, error: unknown) {
+        this.forget(request);
+        request.socket.emit('admitted', { error: describe(error, 'Место за столом ' + request.roomId) });
+    }
+
+    private async admit(request: SeatRequest) {
+        request.admitted = true;
+        const { socket, roomId, tokenHash } = request;
+        try {
+            const seat = await this.rooms.takeSeat(roomId, tokenHash, request);
+            // The person may have left for the menu while the database was busy.
+            const stillHere = this.requests.includes(request);
+            this.forget(request);
+            if (stillHere) socket.emit('admitted', this.answer(socket, seat));
+            else this.publish(seat.table);
+        } catch (error) {
+            this.refuse(request, error);
+        }
+    }
+
+    // Every player at the table sees who asks for a seat. Any of them may answer.
+    private announceRequests(table: Table) {
+        const { roomId, match: { game: { players } } } = table;
+        const waiting = this.waiting(roomId);
+        if (!waiting.length && !this.announced.delete(roomId)) return;
+        if (waiting.length) this.announced.add(roomId);
+        const requests = waiting.map(({ id, playerName, seatId }) => ({
+            id, playerName, playerIdx: players.findIndex(({ playerId }) => playerId === seatId),
+        }));
+        for (const { playerId } of players) this.io.to(seatChannel(playerId)).emit('requests', { roomId, requests });
+    }
+
+    private reviewRequests(table: Table) {
+        const { roomId, match: { game } } = table;
+        const isFree = (seatId: string) => game.gameState !== 'finished' && game.players.some(({ playerId, bot }) => (
+            playerId === seatId && (bot || !this.hasListeners(seatChannel(playerId)))));
+        for (const request of this.waiting(roomId)) {
+            if (!isFree(request.seatId)) this.refuse(request, seatTaken());
+        }
+        this.announceRequests(table);
+        // The last player has gone, so there is nobody left to ask.
+        const [next] = this.waiting(roomId);
+        if (next && !this.isAttended(table)) void this.admit(next);
+    }
+
     private sit(socket: Socket, seat: Seat | null) {
         const previous: Seat | undefined = socket.data.seat;
-        if (seat) socket.leave(LOBBY);
+        if (seat) {
+            socket.leave(LOBBY);
+            socket.join(seatChannel(seat.playerId));
+        }
         if (previous?.playerId === seat?.playerId) return;
         socket.data.seat = seat ?? undefined;
-        if (seat) socket.join(seatChannel(seat.playerId));
         if (previous) {
             socket.leave(seatChannel(previous.playerId));
             this.release(previous);
@@ -180,6 +294,7 @@ export class LiveTables {
             }
             this.publishLobby();
         }
+        this.reviewRequests(table);
         this.schedule(roomId, table.players.length ? this.rooms.nextDeadline(table) : null);
     }
 
@@ -212,7 +327,10 @@ export class LiveTables {
             this.publish(await this.rooms.refresh(roomId, disconnectedId));
         } catch (error) {
             // The room has been deleted or has expired.
-            if (error instanceof RequestError) return;
+            if (error instanceof RequestError) {
+                for (const request of this.waiting(roomId)) this.refuse(request, error);
+                return;
+            }
             logError('Автоматический шаг ' + roomId, error);
             this.schedule(roomId, RETRY_DELAY);
         }

@@ -20,6 +20,10 @@ export function invalidSession() {
     return new RequestError(401, 'invalid_session', 'Место в комнате больше недоступно.');
 }
 
+export function seatTaken() {
+    return new RequestError(409, 'seat_taken', 'Это место уже занято');
+}
+
 const BOT_NAMES = ['Борис', 'Стасик', 'Мишаня'];
 const TRICK_DELAY = 3000;
 const ROUND_DELAY = 5000;
@@ -73,6 +77,13 @@ export class Match {
         }
         const player = this.game.players.find(({ playerId }) => playerId === id);
         if (player) player.bot = false;
+    }
+
+    // The newcomer plays on with the cards and the score of the seat.
+    takeSeat(seatId: string, playerId: string, name: string) {
+        const player = this.game.players[this.playerIndex(seatId)];
+        Object.assign(player, { playerId, name, bot: false });
+        this.offline.delete(seatId);
     }
 
     private playerIndex(id: string) {

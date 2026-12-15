@@ -68,6 +68,14 @@
         </div>
       </main>
 
+      <dialog id="seatDialog" aria-labelledby="seatDialogTitle">
+        <div class="dialog-head">
+          <h2 id="seatDialogTitle">Выберите место</h2>
+          <button id="closeSeats" type="button" aria-label="Закрыть выбор места">×</button>
+        </div>
+        <div id="freeSeats"></div>
+      </dialog>
+
       <main id="waitingScreen" class="screen">
         <div class="foyer waiting-wrapper">
           <div class="foyer-head">
@@ -139,6 +147,7 @@
             <button id="closeScores" type="button" aria-label="Закрыть счёт">×</button>
           </div>
           <div class="score-data" id="mobileScoreboard"></div>
+          <p class="dialog-room">Комната <b id="dialogRoomCode"></b></p>
         </dialog>
       </div>
 

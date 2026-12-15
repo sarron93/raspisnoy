@@ -42,6 +42,8 @@
 .back::before { content:''; position:absolute; inset:5px; border:2px double #ddbf95 }
 dialog { width:min(340px,calc(100% - 34px)); border:1px solid #68735b; color:var(--cream); padding:24px; border-radius:12px; background:#19271f; }
 dialog::backdrop { background:#09130fbf }
+.dialog-room { margin:16px 0 0; color:var(--muted); font-size:var(--text-m) }
+.dialog-room b { color:var(--cream) }
 .dialog-head { justify-content:space-between; margin-bottom:16px }
 .dialog-head button { border:1px solid #64715e; border-radius:50%; width:var(--control-s); height:var(--control-s); background:transparent; font-size:var(--heading); line-height:1 }
 

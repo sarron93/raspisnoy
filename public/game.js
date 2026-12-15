@@ -76,16 +76,19 @@ class OnlinePokerGame {
         for (const [id, onClick] of Object.entries(buttons)) document.getElementById(id).onclick = onClick;
 
         const scores = document.getElementById('scoreDialog');
-        if (scores) {
-            document.getElementById('openScores').onclick = () => scores.showModal();
-            document.getElementById('closeScores').onclick = () => scores.close();
-            scores.onclick = event => {
-                if (event.target !== scores) return;
-                const bounds = scores.getBoundingClientRect();
-                if (event.clientX < bounds.left || event.clientX > bounds.right ||
-                    event.clientY < bounds.top || event.clientY > bounds.bottom) scores.close();
-            };
-        }
+        document.getElementById('openScores').onclick = () => scores.showModal();
+        this.makeClosable(scores, 'closeScores');
+        this.makeClosable(document.getElementById('seatDialog'), 'closeSeats');
+    }
+
+    makeClosable(dialog, buttonId) {
+        document.getElementById(buttonId).onclick = () => dialog.close();
+        dialog.onclick = event => {
+            if (event.target !== dialog) return;
+            const bounds = dialog.getBoundingClientRect();
+            if (event.clientX < bounds.left || event.clientX > bounds.right ||
+                event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close();
+        };
     }
 
     getSelectedGameType() {
@@ -118,6 +121,23 @@ class OnlinePokerGame {
             item.append(info, resume);
             list.appendChild(item);
         }
+    }
+
+    showSeats(seats, onChoose) {
+        const dialog = document.getElementById('seatDialog');
+        document.getElementById('freeSeats').replaceChildren(...seats.map(seat => {
+            const item = this.textElement('div', '', 'room-item');
+            const choose = this.textElement('button', 'Занять', 'room-join-btn');
+            choose.type = 'button';
+            choose.setAttribute('aria-label', 'Занять место: ' + playerLabel(seat));
+            choose.onclick = () => {
+                dialog.close();
+                onChoose(seat.playerIdx);
+            };
+            item.append(this.playerName(seat), choose);
+            return item;
+        }));
+        dialog.showModal();
     }
 
     showActionError(error) {
@@ -254,24 +274,29 @@ class OnlinePokerGame {
     updateRoomAvailability() {
         let message = '';
         let absence = null;
-        const { session, recovering } = this.transport;
+        const { session, recovering, waiting, seatRequests } = this.transport;
         if (session && recovering) {
             message = 'Восстанавливаем соединение с комнатой…';
+        } else if (waiting) {
+            message = 'Ждём, пока вас пустят за стол…';
         } else if (this.gameState?.gamePaused) {
             absence = this.gameState.absence;
             message = `Игра на паузе. Ждём возвращения игрока ${this.gameState.players[absence.playerIdx].name}.`;
         }
         const notice = document.getElementById('roomConnectionNotice');
         notice.textContent = message;
-        notice.hidden = !message;
+        const addButton = (text, onClick) => {
+            const button = this.textElement('button', text, 'room-join-btn');
+            button.type = 'button';
+            button.onclick = onClick;
+            notice.append(button);
+            return button;
+        };
+        // One request at a time. The game goes on while it waits for an answer.
+        const request = this.gameState && !recovering && seatRequests[0];
+        const seat = request && this.gameState.players[request.playerIdx];
+        notice.hidden = !message && !seat;
         if (message) {
-            const addButton = (text, onClick) => {
-                const button = this.textElement('button', text, 'room-join-btn');
-                button.type = 'button';
-                button.onclick = onClick;
-                notice.append(button);
-                return button;
-            };
             if (absence?.canDecide) {
                 const { playerIdx, canRemove } = absence;
                 const decide = choice => this.transport.command('absent', { playerIdx, choice });
@@ -279,6 +304,14 @@ class OnlinePokerGame {
                 if (canRemove) addButton('Играть без игрока', () => decide('remove')).disabled = !this.canSend();
             }
             addButton('В меню', () => this.transport.returnToMenu('', true));
+        }
+        if (seat) {
+            notice.append(this.textElement('span', `${request.playerName} просит место: ${playerLabel(seat)}`, 'seat-request'));
+            const answer = allow => {
+                for (const button of buttons) button.disabled = true;
+                this.transport.answerSeatRequest(request.id, allow);
+            };
+            const buttons = [addButton('Пустить', () => answer(true)), addButton('Не пускать', () => answer(false))];
         }
         const blocked = Boolean(message || session?.pending);
         document.getElementById('menuScreen').inert = blocked;
@@ -362,20 +395,21 @@ class OnlinePokerGame {
         const limit = document.getElementById('turnLimit');
         if (!limit.reportValidity()) return;
         const turnLimit = limit.value ? Number(limit.value) : null;
-        this.transport.enter(null, {
+        this.transport.enter({}, {
             playerName, maxPlayers: gameType === 'kozel' ? 2 : 4, testMode, gameType, shuffleMode, turnLimit,
         });
     }
 
-    joinRoom(roomId = document.getElementById('roomIdInput').value.trim().toUpperCase()) {
+    joinRoom(publicId) {
         const playerName = document.getElementById('playerName');
         if (!playerName.value.trim()) {
             alert('Введите ваше имя!');
             playerName.focus();
             return;
         }
-        if (!/^[A-Z0-9]{6}$/.test(roomId)) { alert('Введите шестизначный код комнаты!'); return; }
-        this.transport.enter(roomId, { playerName: playerName.value.trim() });
+        const roomId = document.getElementById('roomIdInput').value.trim().toUpperCase();
+        if (!publicId && !/^[A-Z0-9]{6}$/.test(roomId)) { alert('Введите шестизначный код комнаты!'); return; }
+        this.transport.enter(publicId ? { publicId } : { roomId }, { playerName: playerName.value.trim() });
     }
 
     leaveRoom() {
@@ -573,7 +607,7 @@ class OnlinePokerGame {
         const name = state.players[current] ? playerLabel(state.players[current]) : 'Соперник';
         const title = kozel ? 'Козёл' : state.mode?.split(' ').slice(1).join(' ') || state.mode;
         document.getElementById('gameBrand').textContent = kozel ? 'Козёл' : 'Расписной покер';
-        document.getElementById('gameRoomCode').textContent = state.roomId;
+        for (const id of ['gameRoomCode', 'dialogRoomCode']) document.getElementById(id).textContent = state.roomId;
         document.getElementById('gamePlayerCount').textContent = countLabel(online, 'игрок', 'игрока', 'игроков') + ' онлайн';
         document.getElementById('modeBar').textContent = title;
         const round = document.getElementById('progressBar');
@@ -1206,11 +1240,11 @@ class OnlinePokerGame {
             details.appendChild(this.textElement('span', shuffleLabel(room.shuffleMode), 'room-shuffle'));
             const info = document.createElement('div');
             info.className = 'room-info';
-            info.append(this.textElement('div', room.roomId, 'room-id'), details);
+            info.append(this.textElement('div', room.hostName, 'seat-player'), details);
             const join = this.textElement('button', room.hasSpace ? 'Войти' : 'Мест нет', 'room-join-btn');
             join.type = 'button';
             join.disabled = !room.hasSpace;
-            join.onclick = () => this.joinRoom(room.roomId);
+            join.onclick = () => this.joinRoom(room.publicId);
             item.append(info, join);
             container.appendChild(item);
         }

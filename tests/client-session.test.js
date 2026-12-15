@@ -27,7 +27,8 @@ async function seated(state = table(), storages = {}) {
     await page.connect();
     await page.reply({ lobby });
     page.nodes.playerName.value = ' Маша ';
-    page.game.joinRoom(roomId);
+    page.nodes.roomIdInput.value = roomId;
+    page.nodes.joinRoomBtn.onclick();
     await page.reply({ state });
     return page;
 }

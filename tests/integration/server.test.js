@@ -101,7 +101,8 @@ test('a repeated entry keeps one seat, and the room follows the choices of its c
     assert.equal(await db.roomPlayer.count({ where: { roomId } }), 1);
 
     const { lobby } = await (await join('Зритель')).send('lobby');
-    const { shuffleMode, playerCount, maxPlayers, hasSpace } = lobby.rooms.find(room => room.roomId === roomId);
+    const { shuffleMode, playerCount, maxPlayers, hasSpace } = lobby.rooms.find(room => room.hostName === 'Саша');
+    assert.ok(!JSON.stringify(lobby).includes(roomId));
     assert.deepEqual([shuffleMode, playerCount, maxPlayers, hasSpace], ['home', 1, 2, true]);
 
     const guest = await join('Юля');

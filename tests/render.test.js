@@ -167,13 +167,13 @@ test('Kozel shows the deck and penalties and seats the other player opposite', (
 test('switching games immediately shows rooms for the chosen game type', () => {
     const { game, elements } = setup('poker');
     game.updateRoomsList([
-        { roomId: 'POKER1', gameType: 'poker', playerCount: 1, maxPlayers: 4, hasSpace: true },
-        { roomId: 'KOZEL1', gameType: 'kozel', playerCount: 2, maxPlayers: 2, hasSpace: false },
+        { publicId: 'one', hostName: 'Аня', gameType: 'poker', playerCount: 1, maxPlayers: 4, hasSpace: true },
+        { publicId: 'two', hostName: 'Лев', gameType: 'kozel', playerCount: 2, maxPlayers: 2, hasSpace: false },
     ]);
-    assert.ok(elements.roomsList.textContent.includes('POKER1'));
+    assert.ok(elements.roomsList.textContent.includes('Аня'));
     elements.gameTypeSelect.value = 'kozel';
     elements.gameTypeSelect.onchange();
-    assert.ok(!elements.roomsList.textContent.includes('POKER1'));
-    assert.ok(elements.roomsList.textContent.includes('KOZEL1'));
+    assert.ok(!elements.roomsList.textContent.includes('Аня'));
+    assert.ok(elements.roomsList.textContent.includes('Лев'));
     assert.equal(elements.roomsList.byClass('room-join-btn')[0].disabled, true);
 });

@@ -72,6 +72,8 @@ input[type=checkbox] { accent-color: var(--gold); }
     text-align: center;
 }
 .room-connection-notice:not([hidden]) { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 12px; }
+.seat-request { flex: 1 0 100%; overflow-wrap: anywhere; }
+#freeSeats .tags { min-width: 0; overflow-wrap: anywhere; }
 .saved-seats { padding-block: 16px 8px; margin-bottom: 16px; }
 .saved-seats h2 { margin-bottom: 12px; font-size: var(--heading); }
 #savedSeats { max-height: min(250px, 42vh); overflow-y: auto; }
@@ -80,7 +82,6 @@ input[type=checkbox] { accent-color: var(--gold); }
 .rooms-empty small, .room-details { color: var(--muted); }
 .room-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
 .room-info { min-width: 0; }
-.room-id { color: var(--cream); font-weight: 600; letter-spacing: 1px; }
 .room-details { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 4px; font-size: var(--text-s); }
 .room-shuffle { flex-basis: 100%; }
 .room-join-btn { min-height: var(--control-s); padding: 8px 12px; font-size: var(--text-m); }
